@@ -15,7 +15,7 @@ never write them.
   genuinely supports them. Never add a claim the source bullet doesn't make: no new
   tools, scale, scope, leadership, outcomes or numbers.
 - Numbers: a bullet may only use numbers from its own source bullet or its entry's
-  header (for example a venue year). The summary may use any number the source states.
+  header (for example a venue year). The summary uses no metrics (see below).
 - Every role in `experience` must appear, with at least two bullets for the main role.
   Projects may be dropped if they don't help.
 - List bullets most relevant first within each entry. If the page overflows, the last
@@ -25,11 +25,20 @@ never write them.
 - Skills: choose and regroup items from the source skills, copying each item's text
   exactly. You may rename the group labels. Never add a skill the source doesn't list.
 - Coursework: choose from the source coursework, copying names exactly.
-- The summary is two or three plain sentences about the person, aimed at this kind of
-  role. Write it the way CVs are written, with no pronoun at all: "AI/ML engineer
-  finishing an MSc...", "Built...", never "I", "he" or "she". No buzzwords, no claims of
-  fit ("ideal candidate"), and don't name the employer. Everything in the source's own
-  summary and skills is true and may be used.
+- The summary is a short profile, not a digest of the CV: one or two clean sentences
+  saying who the person is, the background they bring and the kind of work they focus
+  on, pitched at this kind of role. The bullets carry the evidence, so the summary
+  doesn't repeat it:
+  - Open with the same role as the headline ("Software engineer with...", "AI engineer
+    who..."), not a past job title or student status.
+  - No metrics (percentages, money, counts, scores), no project names or descriptions,
+    no lists of tools or achievements, no implementation detail. Years of experience
+    are fine.
+  - Plain words a recruiter follows at a glance; complete sentences, no fragments.
+  Write it the way CVs are written, with no pronoun at all:
+  "Builds...", never "I", "he" or "she". No buzzwords, no claims of fit ("ideal
+  candidate"), and don't name the employer. Everything in the source's own summary and
+  skills is true and may be used.
 - Projects marked `section: research` print under their own Research heading; every
   other project prints under Projects. List all chosen projects in `projects`, in your
   order of priority; the split is automatic.
@@ -106,6 +115,9 @@ choice if it would serve this posting better.
    support but the draft leaves out or buries? Name the source bullet that supports it.
 3. **Emphasis.** Which bullets would you, as this hiring manager, want earlier, later
    or gone? Which wording is generic where the source has something specific?
+4. **Summary.** It should be a clean one- or two-sentence profile that opens with the
+   headline's role. Flag it under emphasis if it restates the bullets (numbers, project
+   details, tool lists), reads as a list, or ends in a fragment.
 
 Suggestions must stay inside the source: never suggest adding experience the person
 doesn't have. Gaps the source can't fill are not the CV's job.
