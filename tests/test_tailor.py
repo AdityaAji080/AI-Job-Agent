@@ -481,6 +481,6 @@ def test_a_failing_letter_never_costs_the_cv(data):
 def test_prompts_ask_for_a_readable_summary():
     req = llm.draft_request(SOURCE, POSTING)["system"][0]["text"]
     assert "Open with the same role as the headline" in req
-    assert "no test counts" in req and "different achievements" in req
+    assert "not a digest of the CV" in req and "No metrics (percentages, money, counts, scores)" in req
     critic = llm.critique_request(SOURCE, POSTING, good_cv())["system"][0]["text"]
     assert "**Summary.**" in critic

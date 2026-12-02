@@ -24,9 +24,9 @@ from pathlib import Path
 import yaml
 
 # Limits that keep a two-year CV readable and inside its page budget.
-# Short on purpose: drafts tend to fill whatever limit they get, and a 60-word summary
-# turned into a list of everything the person has done.
-SUMMARY_MAX_WORDS = 45
+# A profile in one or two sentences, not a digest of the CV: drafts fill whatever limit
+# they get, and a 60-word limit produced lists of everything the person had done.
+SUMMARY_MAX_WORDS = 35
 BULLET_MAX_WORDS = 42
 MAX_BULLETS_PER_ENTRY = 6
 MIN_BULLETS_PER_ROLE = 1
