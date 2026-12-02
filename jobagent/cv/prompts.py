@@ -25,11 +25,26 @@ never write them.
 - Skills: choose and regroup items from the source skills, copying each item's text
   exactly. You may rename the group labels. Never add a skill the source doesn't list.
 - Coursework: choose from the source coursework, copying names exactly.
-- The summary is two or three plain sentences about the person, aimed at this kind of
-  role. Write it the way CVs are written, with no pronoun at all: "AI/ML engineer
-  finishing an MSc...", "Built...", never "I", "he" or "she". No buzzwords, no claims of
-  fit ("ideal candidate"), and don't name the employer. Everything in the source's own
-  summary and skills is true and may be used.
+- The summary is what a recruiter reads in ten seconds. Two or three complete, plain
+  sentences that say who the person is and what they have built, aimed at this kind of
+  role:
+  - Open with the same role as the headline ("Software engineer with...", "AI engineer
+    who..."), not a past job title and not student status. For senior or staff roles,
+    lead with experience; the degree comes last, briefly.
+  - Describe work by what it does and for whom, in words a non-specialist follows: "an
+    AI agent that finds job postings and writes tailored CVs", not "a tool-using LLM
+    agent pipeline with JSON-schema structured output".
+  - Leave implementation detail to the bullets: no test counts, CI, schemas, adapters,
+    budget caps or library names in the summary.
+  - Keep every number with the achievement it belongs to in the source. Never put
+    figures from different achievements in one clause (the 50% to 86% automation gain
+    and the $65K/week saving are separate results). Use at most two numbers.
+  - Mention research only when it helps this posting, and then as a full sentence, not
+    a tacked-on fragment. No lists of everything the person has done.
+  Write it the way CVs are written, with no pronoun at all:
+  "Built...", never "I", "he" or "she". No buzzwords, no claims of fit ("ideal candidate"), and don't name the
+  employer. Everything in the source's own summary and skills is true and may be used,
+  but don't copy the source summary: write one for this posting.
 - Projects marked `section: research` print under their own Research heading; every
   other project prints under Projects. List all chosen projects in `projects`, in your
   order of priority; the split is automatic.
@@ -106,6 +121,13 @@ choice if it would serve this posting better.
    support but the draft leaves out or buries? Name the source bullet that supports it.
 3. **Emphasis.** Which bullets would you, as this hiring manager, want earlier, later
    or gone? Which wording is generic where the source has something specific?
+4. **Summary.** Read it as a recruiter skimming for ten seconds. Flag it if it doesn't
+   open with the headline's role, if it reads as a list of features or tools (test
+   counts, CI, schemas) instead of what the person built and why it matters, if a
+   project is described so a non-specialist can't tell what it does, if a number is
+   attached to the wrong achievement or two achievements' figures are merged, or if it
+   ends in a sentence fragment. Put these under emphasis, or grounding for a merged or
+   misattributed number.
 
 Suggestions must stay inside the source: never suggest adding experience the person
 doesn't have. Gaps the source can't fill are not the CV's job.
