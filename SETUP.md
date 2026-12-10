@@ -33,29 +33,37 @@
 
 ### 1. ⏸ STOP: accounts
 Ask the person to confirm, or to set up:
-- a **GitHub account**, signed in to the `gh` CLI on this machine (`gh auth login`, done
-  by the person) with the `repo` and `workflow` scopes;
+- a **GitHub account**, signed in to the `gh` CLI on this machine with the `repo` and
+  `workflow` scopes: the person runs `gh auth login -s workflow` (or, if already signed in,
+  `gh auth refresh -s workflow`);
 - an **Anthropic API account** at console.anthropic.com with billing set up, and a
   **spending limit** they're comfortable with (Settings → Limits). At the defaults it
   costs at most about US$90 a month, usually less; see the README's *What it costs*.
 
-**Check:** `gh auth status` shows the account and both scopes.
+**Check:** `gh auth status` shows the account and both scopes. Also note their monthly
+spending limit: step 11 checks the settings against it.
 
 ### 2. Fork this repository
+Work in a new, empty folder (call it the *workspace*); both clones go side by side in it.
 ```bash
-gh repo fork <this repo> --clone --default-branch-only
+mkdir job-agent && cd job-agent
+gh repo fork <this repo> --clone --default-branch-only    # clones into ./AI-Job-Agent
 ```
 Forks start with GitHub Actions turned off.
 
-**Check:** the fork exists under the person's account, and `git remote -v` in the clone
+**Check:** the fork exists under the person's account, and `git -C AI-Job-Agent remote -v`
 shows it as `origin`.
 
 ### 3. Create the private data repo
+From the workspace (not inside the fork):
 ```bash
-gh repo create <user>/job-agent-data --private --clone
-mkdir -p profile data && cp <fork>/example/profile/* profile/
+gh repo create <user>/job-agent-data --private --clone    # clones into ./job-agent-data
+cd job-agent-data && mkdir -p profile data && cp ../AI-Job-Agent/example/profile/* profile/
+git add profile && git commit -m "Profile from the examples" && git push -u origin HEAD && cd ..
 ```
-Commit and push. Phase 2 replaces the example files.
+Phase 2 replaces the example files. From here on, *the data clone* means
+`<workspace>/job-agent-data` and *the fork* means `<workspace>/AI-Job-Agent`. Run every
+`python -m jobagent...` command from the fork, with `JOBAGENT_HOME` set to the data clone.
 
 **Check:** `gh repo view <user>/job-agent-data --json visibility` says `PRIVATE`.
 
@@ -104,7 +112,8 @@ Put research work in projects with `section: research`.
 Ask about anything you need but don't have (dates, contact details, which layout:
 one Letter page or two A4 pages, per market if they apply in several countries).
 
-**Check:** `JOBAGENT_HOME=<data clone> python -m jobagent.cv baseline --out out/` builds a
+**Check:** `JOBAGENT_HOME=<data clone> python -m jobagent.cv baseline --out <data clone>/out`
+(outside the public fork: the PDF holds their contact details; don't commit it either) builds a
 PDF (needs `pdflatex`; see the README) without errors. Look at every page.
 
 ### 8. ⏸ STOP: confirm the CV
@@ -116,8 +125,10 @@ Interview them for `profile/criteria.md`, following `example/profile/criteria.md
 headings. Ask, one topic at a time:
 - **Roles:** the kinds of work they want, and work they don't.
 - **Markets:** which countries, in priority order, and their **work authorization** in
-  each (citizen, permanent resident, needs sponsorship, visa type). Also any country to
-  look at only now and then (a *side market*, judged last and capped per run).
+  each (citizen, permanent resident, needs sponsorship, visa type). Then how to split a
+  run's jobs between them (e.g. "most in Germany, some in the Netherlands" becomes 0.6 and
+  0.4). Also any country to look at only now and then (a *side market*, judged last and
+  capped per run), and whether remote roles across a region (e.g. "Remote, Europe") count.
 - **Seniority:** anything that should rule a job out (a PhD requirement, a minimum of years).
 - **Hard skips:** internships, agencies, industries, anything else.
 - **Where to look:** domains, company types or sizes they like.
@@ -144,16 +155,24 @@ Ask, and offer the defaults:
   worked as equals). Use the exact names in `COUNTRIES` in `jobagent/config.py`; if a
   country is missing, stop and tell the person (it needs adding there, with its main
   cities). Side markets go in `SIDE_MARKETS`, e.g. `United States=1`;
-- **search terms**, only if their field isn't ML or software engineering: `SEARCH_TERMS`,
-  a comma-separated list of job-title keywords (e.g. `data engineer,analytics engineer`);
+- **search terms**, unless they want ML or AI roles: `SEARCH_TERMS`, a comma-separated
+  list of job-title keywords used to search very large employers' boards (the defaults
+  are ML-heavy). For a backend engineer, e.g.
+  `backend engineer,platform engineer,software engineer,site reliability engineer`;
 - cover letters: only when a posting requires one (default), also when invited, or always
   unless declined (`COVER_LETTERS`: `when_required`, `when_asked`, `unless_declined`);
 - what time of day the search should run, in their time zone.
 
 Set `MARKET_SHARES`, and each answer that differs from the default, with
 `gh variable set NAME --repo <user>/<fork> --body "..."`. For the time, edit the `cron`
-line in the fork's `.github/workflows/run.yml` (it is in UTC; the default is 01:17 UTC) and
-push.
+line in the fork's `.github/workflows/run.yml` (it is in UTC; the default is 01:17 UTC),
+update the comment above it, commit and push. Where the person's clock changes for summer
+time, the run moves by an hour for half the year; tell them which half.
+
+**Cost check:** work out the most a month can cost: `MAX_BUDGET_USD` × 30, plus
+`MAX_NEW_JOBS` × 30 × about $0.14 for CVs. If that is over the spending limit from step 1,
+say so and agree on lower settings or a higher limit; at the limit, runs fail until the
+next month.
 
 For the local commands in Phase 4, export the same values in your shell:
 `export JOBAGENT_HOME=<data clone> MARKET_SHARES="..." SIDE_MARKETS="..."`.
@@ -167,6 +186,7 @@ For the local commands in Phase 4, export the same values in your shell:
 
 ### 12. Tests
 ```bash
+python -m venv .venv && . .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt && python -m pytest -q
 ```
 **Check:** all pass.
@@ -177,7 +197,9 @@ their markets right now (needs network access; takes a few minutes):
 ```bash
 python -m jobagent.seed --starter
 ```
-It prints how many boards each market got and names the thin ones. For a thin market (fewer
+It prints how many boards each market got and names the thin ones. The starter list
+comes from one person's search (ML and software roles in Singapore, India, Canada and
+the US), so other countries and fields usually start thin. For a thin market (fewer
 than about 10), add employers that fit step 9: ask the person for favourites, add your own,
 and run `python -m jobagent.discover "Company A" "Company B" …`. It prints the boards it
 found as JSON; check each `sample` looks like that company (a generic slug can belong to
@@ -193,7 +215,9 @@ discovery and will be thin for a while.
 ### 14. Boards-only run (free)
 ```bash
 gh workflow run "Job search run" --repo <user>/<fork> -f mode=harvest-only
-gh run watch --repo <user>/<fork>
+sleep 10
+id=$(gh run list --repo <user>/<fork> --workflow "Job search run" -L 1 --json databaseId -q '.[0].databaseId')
+gh run watch "$id" --repo <user>/<fork> --exit-status
 ```
 **Check:** the run succeeds, and its log shows a pool of candidates in each market.
 If a market is empty, go back to step 13.
@@ -204,7 +228,9 @@ your criteria, and records up to N jobs; it costs up to $MAX_BUDGET_USD, plus ab
 $0.07–0.14 per tailored CV."* On a yes:
 ```bash
 gh workflow run "Job search run" --repo <user>/<fork> -f mode=full
-gh run watch --repo <user>/<fork>
+sleep 10
+id=$(gh run list --repo <user>/<fork> --workflow "Job search run" -L 1 --json databaseId -q '.[0].databaseId')
+gh run watch "$id" --repo <user>/<fork> --exit-status
 ```
 The CV tailoring job runs after it (30–60 minutes).
 
@@ -224,6 +250,10 @@ Tell the person, briefly:
   `yes` (applied) or `no` (skip) in the `applied` column and push. The next run archives it.
 - To tailor a CV for a job they found themselves: Actions → *Tailor CVs* → enter the URL.
 - Costs: `data/runs.csv` records each run's cost.
+- **Keep the schedule alive.** GitHub turns off scheduled workflows in a public repo after
+  60 days without activity in it, and all the agent's commits go to the data repo. GitHub
+  emails a warning first; re-enable with `gh workflow enable "Job search run"`, or keep
+  the fork active (syncing it with this repo counts).
 
 ### 17. ⏸ STOP: tracker page (optional, Claude only)
 If you are Claude with artifacts and scheduled tasks, offer the **Tracker page**: a page
@@ -247,3 +277,6 @@ the jobs and CVs appear, and the token's expiry date from step 4.
 - **Starter boards** come from one person's search (ML and software roles in Singapore,
   India, Canada and the US), so other fields and countries start with fewer.
 - **CV fonts** can't print some symbols (∞, ε, ∈, ×); step 7 keeps bullets ASCII.
+- **Job-board systems** read directly: Greenhouse, Lever, Ashby, SmartRecruiters, Workable,
+  Recruitee and Workday. Others common in some countries (Personio and Teamtailor in
+  Europe, Darwinbox in India) are only reached through the agent's web search.
