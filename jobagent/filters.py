@@ -15,18 +15,50 @@ MARKET_ORDER = sorted(config.MARKET_TIERS, key=lambda m: (config.MARKET_TIERS[m]
                                                           list(config.MARKET_TIERS).index(m)))
 
 
+_PATTERNS = dict(config.COUNTRIES)
+# The person's markets first, in priority order, then every other country.
+_OURS = [m for m in MARKET_ORDER if m in _PATTERNS]
+_REST = [m for m in config.COUNTRY_NAMES if m not in config.MARKET_TIERS]
+
+
+def _ours(country: str) -> str:
+    """A country as the run sees it: one of the person's markets, or Other."""
+    return country if country in config.MARKET_TIERS else "Other"
+
+
+_STATE_AFTER = re.compile(r"\s*,\s*([a-z]{2})\b", re.I)
+_STATES = set(config.US_STATE_CODE.pattern.split("(", 1)[1].split(")", 1)[0].split("|"))
+
+
+def _names_place_in(country: str, loc: str) -> bool:
+    """True if the location names a place in this country. "Dublin, CA" and "Manchester, NH"
+    name places in the US, not Ireland or England: a US state code right after the name
+    counts against it, unless it is the country's own code ("Bengaluru, IN", "Berlin, DE")."""
+    for m in _PATTERNS[country].finditer(loc):
+        after = _STATE_AFTER.match(loc, m.end())
+        code = after.group(1).lower() if after else ""
+        if (country == "United States" or code not in _STATES
+                or config.ISO_CODES.get(country) == code):
+            return True
+    return False
+
+
 def market_of(location: str, remote: bool | None = None) -> str:
-    """Highest-priority market a location string mentions, or Other/Unknown."""
+    """The person's highest-priority market a location string mentions, "Other" for a
+    place outside their markets, else "Remote (unspecified)" or "Unknown"."""
     loc = location or ""
-    for name, pattern in config.MARKETS:
-        if pattern.search(loc):
+    for name in _OURS:
+        if _names_place_in(name, loc):
             return name
     code = config.US_STATE_CODE.search(loc)
     if code:
         foreign = (code.group(1).lower() in config.COUNTRY_LIKE_STATE_CODES
-                   and config.OTHER_PLACES.search(loc))
-        return "Other" if foreign else "United States"
-    if config.OTHER_PLACES.search(loc):
+                   and any(p.search(loc) for n, p in config.COUNTRIES if n != "United States"))
+        return "Other" if foreign else _ours("United States")
+    for name in _REST:
+        if _PATTERNS[name].search(loc):
+            return _ours(name)
+    if config.OTHER_REGIONS.search(loc):
         return "Other"
     if remote or config.REMOTE.search(loc):
         return "Remote (unspecified)"
@@ -34,7 +66,7 @@ def market_of(location: str, remote: bool | None = None) -> str:
 
 
 def market_rank(market: str) -> int:
-    """Priority tier; markets in the same tier (India, Canada) rank equally."""
+    """Priority tier; markets with equal shares rank equally."""
     return config.MARKET_TIERS.get(market, max(config.MARKET_TIERS.values()) + 1)
 
 

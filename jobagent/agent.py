@@ -24,7 +24,8 @@ from .ats import mycareersfuture as mcf
 from .ats.base import make_client
 from .discover import probe
 from .harvest import Candidate, BoardResult, crowd_reason, harvest, harvest_board, rank
-from .prompt import DISCOVERY_KICKOFF, KICKOFF, SYSTEM_PROMPT
+from .prompt import KICKOFF, discovery_kickoff_text
+from .prompt import system_prompt as build_system_prompt
 from .registry import Registry
 
 
@@ -169,8 +170,8 @@ def background_text() -> str:
 
 
 def kickoff_start() -> str:
-    """Where the run begins: the first market in priority order (Singapore), the same
-    order the system prompt gives."""
+    """Where the run begins: the first market in priority order, the same order the
+    system prompt gives."""
     return f"Begin with {filters.MARKET_ORDER[0]}."
 
 
@@ -227,7 +228,7 @@ SKIP_SCHEMA = {
 
 def build_tools(run: Run):
     @tool("get_candidates", "List undecided candidates from the harvested pool for one market, best "
-          "first. Markets: Singapore, India, Canada, Remote (unspecified), Unknown, United States. "
+          f"first. Markets: {', '.join(filters.MARKET_ORDER)}. "
           "Optionally only those from one source (e.g. 'mycareersfuture').",
           {"type": "object", "properties": {
               "market": {"type": "string"},
@@ -258,11 +259,12 @@ def build_tools(run: Run):
                             or "(The board API gave no description. Open the url with WebFetch.)"})
 
     @tool("add_jobs", "Record jobs that fit in the tracker. Duplicates are rejected automatically. "
-          f"Refuses anything past this run's limit, United States jobs past {config.MAX_US_JOBS}, "
-          f"and more than {config.MAX_PER_COMPANY} from one company.", ADD_JOBS_SCHEMA)
+          "Refuses anything past this run's limit"
+          + "".join(f", {m} jobs past {n}" for m, n in config.SIDE_MARKETS.items())
+          + f", and more than {config.MAX_PER_COMPANY} from one company.", ADD_JOBS_SCHEMA)
     async def add_jobs(args):
         room = config.MAX_NEW_JOBS - run.recorded
-        us_room = config.MAX_US_JOBS - run.recorded_by_market["United States"]
+        side_room = {m: n - run.recorded_by_market[m] for m, n in config.SIDE_MARKETS.items()}
         company_used = Counter(run.recorded_by_company)
         market_used = Counter(run.recorded_by_market)
         slots = config.market_slots()
@@ -310,9 +312,14 @@ def build_tools(run: Run):
             if len(jobs) >= room:
                 refused.append({"role": job.get("role"), "reason": "run limit reached"})
                 continue
-            if job["market"] == "United States" and us_room <= 0:
+            if job["market"] in side_room and side_room[job["market"]] <= 0:
                 refused.append({"role": job.get("role"),
-                                "reason": f"United States cap ({config.MAX_US_JOBS}) reached for this run"})
+                                "reason": f"{job['market']} cap ({config.SIDE_MARKETS[job['market']]}) "
+                                          "reached for this run"})
+                continue
+            if job["market"] == "Other":
+                refused.append({"role": job.get("role"),
+                                "reason": "outside this person's markets: " + ", ".join(config.MARKET_TIERS)})
                 continue
             market = job["market"]
             if market in slots and market_used[market] >= slots[market]:
@@ -349,8 +356,8 @@ def build_tools(run: Run):
                                 "reason": f"{job['company']} already has {config.MAX_PER_COMPANY} this run; "
                                           "leave its other roles undecided for a later run"})
                 continue
-            if market == "United States":
-                us_room -= 1
+            if market in side_room:
+                side_room[market] -= 1
             if crowded:
                 crowded_used += 1
             job["_crowded"] = bool(crowded)
@@ -389,8 +396,9 @@ def build_tools(run: Run):
                               "next time.")
         result["recorded_this_run"] = run.recorded
         result["remaining_slots"] = max(0, config.MAX_NEW_JOBS - run.recorded)
-        result["remaining_us_slots"] = max(0, min(result["remaining_slots"],
-                                                  config.MAX_US_JOBS - run.recorded_by_market["United States"]))
+        for m, n in config.SIDE_MARKETS.items():
+            result.setdefault("remaining_side_market_slots", {})[m] = max(
+                0, min(result["remaining_slots"], n - run.recorded_by_market[m]))
         return text_result(result)
 
     @tool("skip_candidates", "Mark pool candidates as judged and not a fit, with the reason. "
@@ -595,6 +603,10 @@ async def main() -> int:
         print(f"Missing {config.CRITERIA_PATH} or {config.CV_SOURCE_PATH}. "
               "Set JOBAGENT_HOME to your private folder.", file=sys.stderr)
         return 2
+    problem = config.check_markets()
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
 
     if not args.dry_run:
         # Jobs marked applied (yes or no) leave the tracker for data/archive/ before
@@ -626,15 +638,8 @@ async def main() -> int:
         return 0
 
     registry.save()  # keep board health even if the model step fails
-    system_prompt = SYSTEM_PROMPT.format(
-        today=date.today().isoformat(), max_new=config.MAX_NEW_JOBS, max_us=config.MAX_US_JOBS,
-        max_company=config.MAX_PER_COMPANY,
-        fresh_days=config.FRESH_DAYS, old_days=config.OLD_DAYS,
-        cooldown_days=config.COMPANY_COOLDOWN_DAYS, large_postings=config.LARGE_EMPLOYER_POSTINGS,
-        crowded_applicants=config.CROWDED_APPLICANTS, max_crowded=config.MAX_CROWDED_PER_RUN,
-        sg_slots=config.market_slots().get("Singapore", 0), release_after=config.MARKET_RELEASE_AFTER,
-        shares=", ".join(f"{m} {n}" for m, n in config.market_slots().items()),
-        resume=background_text(),
+    system_prompt = build_system_prompt(
+        today=date.today().isoformat(), resume=background_text(),
         criteria=config.CRITERIA_PATH.read_text(encoding="utf-8"))
 
     server = create_sdk_mcp_server(name="jobs", version="2.0.0", tools=build_tools(run))
@@ -708,12 +713,11 @@ def discovery_kickoff(run: Run) -> str:
     for e in run.registry.active():
         if e.ats != "mycareersfuture":
             markets.update({c.market for c in run.pool.values() if c.board_key == e.key} or {"no open candidates"})
-    return DISCOVERY_KICKOFF.format(
-        recorded=run.recorded, max_new=config.MAX_NEW_JOBS,
-        remaining=max(0, config.MAX_NEW_JOBS - run.recorded),
-        registered=", ".join(run.registered) or "none",
+    return discovery_kickoff_text(
+        recorded=run.recorded, registered=", ".join(run.registered) or "none",
         registry_markets=", ".join(f"{m} {markets[m]}" for m in filters.MARKET_ORDER + ["no open candidates"]
-                                   if markets.get(m)) or "unknown")
+                                   if markets.get(m)) or "unknown",
+        board_counts=dict(markets))
 
 
 if __name__ == "__main__":
