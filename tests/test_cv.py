@@ -47,12 +47,17 @@ def test_number_from_entry_header_is_allowed():
     assert errors(cv) == []
 
 
-def test_summary_may_use_any_source_number_but_no_new_ones():
+def test_summary_keeps_only_the_source_summarys_own_result():
     cv = tailored()
-    cv["summary"] = "Engineer whose pricing service handles 2K requests/second; MSc 2026."
-    assert errors(cv) == []
+    cv["summary"] = "Engineer with 3 years building backend services; MSc 2026."
+    assert errors(cv) == []                         # years of experience and a year are fine
+    cv["summary"] = "Engineer whose pricing service handles 2K requests/second."
+    assert any("number '2'" in e and "metric" in e for e in errors(cv))   # a bullet's metric
     cv["summary"] = "Engineer with 7 years of experience."
-    assert any("number '7'" in e for e in errors(cv))
+    assert any("number '7'" in e for e in errors(cv))   # not in the source at all
+    source = {**SOURCE, "summary": "Engineer whose pricing service handles 2K requests/second."}
+    cv["summary"] = "Backend engineer whose pricing service handles 2K requests/second."
+    assert [str(p) for p in check_content(source, cv) if p.level == "error"] == []
 
 
 def test_invented_skill_coursework_entry_and_bullet():

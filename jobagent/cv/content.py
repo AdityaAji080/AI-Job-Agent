@@ -116,6 +116,18 @@ def check_content(source: dict, cv: dict) -> list[Problem]:
         err("summary", f"{_words(summary)} words; limit {SUMMARY_MAX_WORDS}")
     for n in sorted(numbers(summary) - every_source_number):
         err("summary", f"number '{n}' appears nowhere in the source")
+    # Beyond that, the summary carries no metric except the one the source's own summary
+    # states: years of experience and calendar years are fine, other numbers are not.
+    allowed = numbers(source.get("summary") or "")
+    for m in _NUMBER.finditer(summary):
+        n = m.group(0).replace(",", "")
+        if n in allowed or n not in every_source_number:
+            continue
+        after = summary[m.end():m.end() + 8].lower()
+        if re.match(r"\+?\s*(years?|yrs?)\b", after) or re.fullmatch(r"(19|20)\d\d", n):
+            continue
+        err("summary", f"number '{n}' is a metric the source's own summary doesn't state; "
+                       "the summary keeps at most that one result")
 
     # Skills: may be regrouped and cut, never added to.
     known = {_norm(i) for g in source["skills"] for i in g["items"]}

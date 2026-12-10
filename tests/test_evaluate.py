@@ -90,6 +90,9 @@ def test_run_tailors_each_setup_judges_against_current_and_summarises(data, monk
     # no-revise skipped the revise step; current revised (the review said "revise")
     case = res["cases"][0]
     assert case["setups"]["current"]["revised"] and not case["setups"]["no-revise"]["revised"]
+    # no-revise skips the review as well as the revision
+    reviews = [r for r in client.requests if r["output_config"]["format"]["schema"] is llm.REVIEW_SCHEMA]
+    assert len(reviews) == 2    # one per case, from current only
     assert s["no-revise"]["mean_cost_usd"] < s["current"]["mean_cost_usd"]
     # nothing written to the real applications folder
     assert not (data / "applications").exists()
@@ -111,4 +114,22 @@ def test_budget_cap_stops_the_run(data, monkeypatch):
                         {"ok": False, "error": "x", "cost_usd": 0.5, "seconds": 1, "first_pass_errors": 0,
                          "repairs": 0, "revised": False, "cv": {}})
     evaluate.run(None, SOURCE, ["no-revise"], n_cases=3, max_usd=1.0, log=lambda m: None)
-    assert len(calls) == 2      # 0.5 + 0.35 estimate fits once more, then stops
+    assert len(calls) == 2      # one whole case (2 setups) fits; the next can't finish under $1
+
+
+def test_sign_test_and_paired_summary():
+    assert evaluate.sign_test(0, 0) == 1.0
+    assert evaluate.sign_test(10, 0) < 0.01 and evaluate.sign_test(5, 5) == 1.0
+    ok = {"ok": True, "cost_usd": 0.3, "seconds": 1, "first_pass_errors": 0, "repairs": 0}
+    bad = {**ok, "ok": False, "cost_usd": 0.1}
+    tie = {"outcome": "tie", "unsupported_candidate": 0, "unsupported_reference": 0}
+    results = [
+        {"setups": {"current": ok, "no-revise": bad}, "judged": {}},
+        {"setups": {"current": ok, "no-revise": ok}, "judged": {"no-revise": tie}},
+        {"setups": {"current": ok}, "judged": {}},          # incomplete: left out
+    ]
+    s = evaluate.summarise(results, ["current", "no-revise"])
+    assert s["current"]["cases"] == 2 and s["no-revise"]["ok"] == 1
+    assert s["no-revise"]["mean_cost_usd"] == 0.2          # failed attempts count
+    assert s["no-revise"]["cost_vs_current"] == round(0.4 / 0.6, 3)
+    assert s["no-revise"]["ties"] == 1 and s["no-revise"]["p_value"] == 1.0
