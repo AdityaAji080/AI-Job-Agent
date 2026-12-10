@@ -149,3 +149,16 @@ def test_regions_are_kept_only_when_they_include_a_market():
 def test_criteria_headings_nest_under_the_prompt_section():
     text = prompt.system_prompt(today="2026-12-10", resume="r", criteria="## The shape of the role\nX")
     assert "### The shape of the role" in text and "\n## The shape of the role" not in text
+
+
+def test_uk_and_ireland_place_names():
+    got = run_as({"MARKET_SHARES": "United Kingdom=0.7,Ireland=0.3"}, """
+        import json
+        from jobagent import filters
+        print(json.dumps({l: filters.market_of(l) for l in
+                          ["Belfast, Northern Ireland", "Derry", "Limerick", "London, ON",
+                           "Newcastle, NSW", "Newcastle upon Tyne", "Dublin, CA", "Cork"]}))
+    """)
+    assert got == {"Belfast, Northern Ireland": "United Kingdom", "Derry": "United Kingdom",
+                   "Limerick": "Ireland", "London, ON": "Other", "Newcastle, NSW": "Other",
+                   "Newcastle upon Tyne": "United Kingdom", "Dublin, CA": "Other", "Cork": "Ireland"}

@@ -51,17 +51,26 @@ gh repo fork <this repo> --clone --default-branch-only    # clones into ./AI-Job
 ```
 Forks start with GitHub Actions turned off.
 
-**Check:** the fork exists under the person's account, and `git -C AI-Job-Agent remote -v`
-shows it as `origin`.
+Then set up Python in the fork (the profile steps below already run its code):
+```bash
+cd AI-Job-Agent && python -m venv .venv && . .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt && cd ..
+```
+Keep this virtual environment active for every `python -m jobagent...` command below.
+
+**Check:** the fork exists under the person's account, `git -C AI-Job-Agent remote -v`
+shows it as `origin`, and `python -c "import jobagent, yaml"` works from the fork.
 
 ### 3. Create the private data repo
 From the workspace (not inside the fork):
 ```bash
 gh repo create <user>/job-agent-data --private --clone    # clones into ./job-agent-data
 cd job-agent-data && mkdir -p profile data && cp ../AI-Job-Agent/example/profile/* profile/
-git add profile && git commit -m "Profile from the examples" && git push -u origin HEAD && cd ..
+echo "out/" > .gitignore    # CV previews from step 7 stay out of git
+git add profile .gitignore && git commit -m "Profile from the examples" && git push -u origin HEAD && cd ..
 ```
-Phase 2 replaces the example files. From here on, *the data clone* means
+If `git commit` asks who you are, set `git config user.name` and `user.email` to the
+person's GitHub name and email. Phase 2 replaces the example files. From here on, *the data clone* means
 `<workspace>/job-agent-data` and *the fork* means `<workspace>/AI-Job-Agent`. Run every
 `python -m jobagent...` command from the fork, with `JOBAGENT_HOME` set to the data clone.
 
@@ -78,20 +87,20 @@ Ask the person to do these on github.com (give them the links with their names f
 
 Then set the variable yourself:
 ```bash
-gh variable set DATA_REPO --repo <user>/<fork> --body "<user>/job-agent-data"
+gh variable set DATA_REPO --repo <user>/AI-Job-Agent --body "<user>/job-agent-data"
 ```
 
-**Check:** `gh secret list --repo <user>/<fork>` lists both secrets (the values are never shown).
+**Check:** `gh secret list --repo <user>/AI-Job-Agent` lists both secrets (the values are never shown).
 
 ### 5. ⏸ STOP: turn on Actions
 Ask the person to open the fork's **Actions** tab and click *I understand my workflows, go
 ahead and enable them*. Then:
 ```bash
-gh workflow enable "Job search run" --repo <user>/<fork>
-gh workflow enable "Tailor CVs" --repo <user>/<fork>
+gh workflow enable "Job search run" --repo <user>/AI-Job-Agent
+gh workflow enable "Tailor CVs" --repo <user>/AI-Job-Agent
 ```
 
-**Check:** `gh workflow list --repo <user>/<fork>` shows both as `active`.
+**Check:** `gh workflow list --repo <user>/AI-Job-Agent` shows both as `active`.
 
 ---
 
@@ -109,8 +118,9 @@ unique within its entry, and a bullet may only use numbers that appear in it or 
 entry's header. Keep bullets plain ASCII except – and ’, and at most 42 words each.
 Put research work in projects with `section: research`.
 
-Ask about anything you need but don't have (dates, contact details, which layout:
-one Letter page or two A4 pages, per market if they apply in several countries).
+Ask about anything you need but don't have: dates, contact details, and the layout (paper
+size, Letter or A4, and the most pages, one or two; per market if they apply in several
+countries).
 
 **Check:** `JOBAGENT_HOME=<data clone> python -m jobagent.cv baseline --out <data clone>/out`
 (outside the public fork: the PDF holds their contact details; don't commit it either) builds a
@@ -164,20 +174,22 @@ Ask, and offer the defaults:
 - what time of day the search should run, in their time zone.
 
 Set `MARKET_SHARES`, and each answer that differs from the default, with
-`gh variable set NAME --repo <user>/<fork> --body "..."`. For the time, edit the `cron`
+`gh variable set NAME --repo <user>/AI-Job-Agent --body "..."`. For the time, edit the `cron`
 line in the fork's `.github/workflows/run.yml` (it is in UTC; the default is 01:17 UTC),
 update the comment above it, commit and push. Where the person's clock changes for summer
 time, the run moves by an hour for half the year; tell them which half.
 
 **Cost check:** work out the most a month can cost: `MAX_BUDGET_USD` × 30, plus
-`MAX_NEW_JOBS` × 30 × about $0.14 for CVs. If that is over the spending limit from step 1,
+`MAX_NEW_JOBS` × 30 × about $0.14 for CVs, plus about $0.08 for each cover letter (a few a
+week at the default setting). If that is over the spending limit from step 1,
 say so and agree on lower settings or a higher limit; at the limit, runs fail until the
 next month.
 
-For the local commands in Phase 4, export the same values in your shell:
-`export JOBAGENT_HOME=<data clone> MARKET_SHARES="..." SIDE_MARKETS="..."`.
+For the local commands in Phase 4, export the same values in your shell, every variable
+you set, so local runs match GitHub's:
+`export JOBAGENT_HOME=<data clone> MARKET_SHARES="..." SIDE_MARKETS="..." MAX_NEW_JOBS=... ...`.
 
-**Check:** `gh variable list --repo <user>/<fork>` matches the answers, and
+**Check:** `gh variable list --repo <user>/AI-Job-Agent` matches the answers, and
 `python -c "from jobagent import config; print(config.check_markets() or 'ok')"` prints `ok`.
 
 ---
@@ -186,14 +198,13 @@ For the local commands in Phase 4, export the same values in your shell:
 
 ### 12. Tests
 ```bash
-python -m venv .venv && . .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -r requirements.txt && python -m pytest -q
+python -m pytest -q          # from the fork, in the virtual environment from step 2
 ```
 **Check:** all pass.
 
 ### 13. Boards
 A new data repo starts with no job boards. Add the starter boards that have openings in
-their markets right now (needs network access; takes a few minutes):
+their markets right now (needs network access; up to about 10 minutes):
 ```bash
 python -m jobagent.seed --starter
 ```
@@ -208,16 +219,18 @@ someone else), then add the good ones with
 any other way works with `seed` too.
 Commit and push `data/boards.csv` in the data repo.
 
-**Check:** `data/boards.csv` exists and every market in `MARKET_SHARES` has boards. If a
+**Check:** `seed --starter` exited without an error, and the "Boards per market" line it
+printed shows at least one board for every market in `MARKET_SHARES`. (If no board could be
+read at all, the machine has no access to the job-board APIs: fix that first.) If a
 market has none after this, tell the person: its first runs will rely on the agent's own
 discovery and will be thin for a while.
 
 ### 14. Boards-only run (free)
 ```bash
-gh workflow run "Job search run" --repo <user>/<fork> -f mode=harvest-only
+gh workflow run "Job search run" --repo <user>/AI-Job-Agent -f mode=harvest-only
 sleep 10
-id=$(gh run list --repo <user>/<fork> --workflow "Job search run" -L 1 --json databaseId -q '.[0].databaseId')
-gh run watch "$id" --repo <user>/<fork> --exit-status
+id=$(gh run list --repo <user>/AI-Job-Agent --workflow "Job search run" --event workflow_dispatch -L 1 --json databaseId -q '.[0].databaseId')
+gh run watch "$id" --repo <user>/AI-Job-Agent --exit-status
 ```
 **Check:** the run succeeds, and its log shows a pool of candidates in each market.
 If a market is empty, go back to step 13.
@@ -227,12 +240,13 @@ Say: *"The first real run reads every board, has Claude judge the best candidate
 your criteria, and records up to N jobs; it costs up to $MAX_BUDGET_USD, plus about
 $0.07–0.14 per tailored CV."* On a yes:
 ```bash
-gh workflow run "Job search run" --repo <user>/<fork> -f mode=full
+gh workflow run "Job search run" --repo <user>/AI-Job-Agent -f mode=full
 sleep 10
-id=$(gh run list --repo <user>/<fork> --workflow "Job search run" -L 1 --json databaseId -q '.[0].databaseId')
-gh run watch "$id" --repo <user>/<fork> --exit-status
+id=$(gh run list --repo <user>/AI-Job-Agent --workflow "Job search run" --event workflow_dispatch -L 1 --json databaseId -q '.[0].databaseId')
+gh run watch "$id" --repo <user>/AI-Job-Agent --exit-status
 ```
-The CV tailoring job runs after it (30–60 minutes).
+The CV tailoring job runs after it, in the same workflow run, so the watch lasts until the
+CVs are done too (30–60 minutes more).
 
 **Check:** `data/jobs.csv` in the data repo has new rows, each `why` makes sense against
 the criteria, and `data/applications/` has a CV for each. Show the person one or two jobs

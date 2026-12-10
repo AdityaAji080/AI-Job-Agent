@@ -95,7 +95,7 @@ def main() -> int:
             else:
                 other += 1
     reg.save()
-    print(f"Added {len(added)} boards:" if added else "No new boards.")
+    print(f"Added {len(added)} board{'' if len(added) == 1 else 's'}:" if added else "No new boards.")
     for a in added:
         print("  +", a)
     for system, names in unsupported.items():
