@@ -63,6 +63,7 @@ def page_budget_text(source: dict) -> str:
                   for m in (layout.get("markets") or {}) if layout_for(source, m)["max_pages"] != base]
     return pages(base) + (f" ({'; '.join(exceptions)})" if exceptions else "")
 
+
 _TEX_SPECIAL = {
     "\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_",
     "{": r"\{", "}": r"\}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}",
@@ -233,9 +234,6 @@ def build(source: dict, cv: dict, out_dir: Path, max_pages: int | None = None,
     max_pages = max_pages or layout["max_pages"]
     out_dir.mkdir(parents=True, exist_ok=True)
     pdf = out_dir / pdf_filename(source)
-    legacy = out_dir / "cv.pdf"  # the name used before; never leave two CVs in one folder
-    if legacy != pdf and legacy.exists():
-        legacy.unlink()
     dropped: list[str] = []
 
     def compile_once() -> tuple[bool, str]:

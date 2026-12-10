@@ -23,9 +23,8 @@ from pathlib import Path
 
 import yaml
 
-# Limits that keep a two-year CV readable and inside its page budget.
-# A profile in one or two sentences, not a digest of the CV: drafts fill whatever limit
-# they get, and a 60-word limit produced lists of everything the person had done.
+# Limits that keep a CV readable and inside its page budget. The summary is a profile of
+# two or three sentences, not a digest of the CV; the prompt and the critic hold it there.
 SUMMARY_MAX_WORDS = 60
 BULLET_MAX_WORDS = 42
 MAX_BULLETS_PER_ENTRY = 6
@@ -61,9 +60,11 @@ def load_source(path: Path) -> dict:
 
 
 def baseline(source: dict) -> dict:
-    """The untailored CV: every source bullet, in source order, worded as written."""
+    """The untailored CV: source bullets in source order, worded as written, up to
+    MAX_BULLETS_PER_ENTRY per entry (the first ones, so order the source by priority)."""
     def entries(section):
-        return [{"id": e["id"], "bullets": [{"from": b["id"], "text": b["text"]} for b in e["bullets"]]}
+        return [{"id": e["id"], "bullets": [{"from": b["id"], "text": b["text"]}
+                                            for b in e["bullets"][:MAX_BULLETS_PER_ENTRY]]}
                 for e in source.get(section) or []]
     return {
         "summary": source["summary"],

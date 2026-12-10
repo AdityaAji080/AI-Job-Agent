@@ -15,15 +15,23 @@ from collections import Counter
 from dataclasses import replace
 from datetime import date
 
-from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ProcessError, ResultMessage,
-                              TextBlock, create_sdk_mcp_server, query, tool)
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    ProcessError,
+    ResultMessage,
+    TextBlock,
+    create_sdk_mcp_server,
+    query,
+    tool,
+)
 
 from . import archive, config, filters, postings, store
 from .ats import detect_board, unsupported_system
 from .ats import mycareersfuture as mcf
 from .ats.base import make_client
 from .discover import probe
-from .harvest import Candidate, BoardResult, crowd_reason, harvest, harvest_board, rank
+from .harvest import BoardResult, Candidate, crowd_reason, harvest, harvest_board, rank
 from .prompt import KICKOFF, discovery_kickoff_text
 from .prompt import system_prompt as build_system_prompt
 from .registry import Registry
@@ -138,8 +146,7 @@ MIN_POSTING_TEXT = 300
 def background_text() -> str:
     """The candidate's background as the agent reads it.
 
-    Built from profile/cv_source.yaml when it exists, the same file every tailored CV comes
-    from, so the agent judges against everything the CVs can draw on and nothing goes out
+    Built from profile/cv_source.yaml, the same file every tailored CV comes from, so the agent judges against everything the CVs can draw on and nothing goes out
     of date in a second copy. Contact details are left out: the agent has no use for them.
     """
     import yaml
@@ -269,7 +276,6 @@ def build_tools(run: Run):
         market_used = Counter(run.recorded_by_market)
         slots = config.market_slots()
         batch_ids = {j.get("candidate_id") for j in args.get("jobs") or []}
-
         crowded_used = run.recorded_crowded
 
         def judged(market: str) -> int:
@@ -643,7 +649,7 @@ async def main() -> int:
 
     registry.save()  # keep board health even if the model step fails
     system_prompt = build_system_prompt(
-        today=date.today().isoformat(), resume=background_text(),
+        today=date.today().isoformat(), background=background_text(),
         criteria=config.CRITERIA_PATH.read_text(encoding="utf-8"))
 
     server = create_sdk_mcp_server(name="jobs", version="2.0.0", tools=build_tools(run))
@@ -690,8 +696,8 @@ async def _session(prompt: str, options: ClaudeAgentOptions) -> tuple[str, Resul
     """One agent session; returns its last text and its result message.
 
     Reaching the budget or turn limit is a normal end, not a failure: the CLI reports it
-    as an error result and exits 1, and newer SDKs then raise ResultError. Everything the
-    session recorded is already saved, so that exception is swallowed and the result kept.
+    as an error result and exits 1, and the SDK raises ResultError (a ProcessError). Everything
+    the session recorded is already saved, so that exception is swallowed and the result kept.
     """
     final_text, result = "", None
     try:

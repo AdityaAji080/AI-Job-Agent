@@ -17,7 +17,15 @@ import re
 from datetime import date
 
 from .. import config
-from .base import Board, BoardError, Posting, html_to_text, iso_date, money, request_json
+from .base import (
+    Board,
+    BoardError,
+    Posting,
+    html_to_text,
+    iso_date,
+    money,
+    request_json,
+)
 
 NAME = "mycareersfuture"
 API = "https://api.mycareersfuture.gov.sg/v2"

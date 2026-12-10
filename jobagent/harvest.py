@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from collections import Counter
 import re
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 
 from . import config, filters
@@ -227,8 +227,8 @@ def rank(candidates: list[Candidate]) -> list[Candidate]:
 
 
 def _main() -> int:
-    from .registry import Registry
     from .ats import detect_board
+    from .registry import Registry
     from .store import known_keys
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

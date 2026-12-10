@@ -82,3 +82,10 @@ def test_snapshot_and_stale(data, tmp_path):
     out = tmp_path / "snap.json"
     tracker.main(["snapshot", str(out)])
     assert json.loads(out.read_text())["count"] == 2
+
+
+def test_applied_list_accepts_every_applied_spelling(data):
+    ids = add("Acme", "Beta", "Gamma")
+    for company, mark in (("Acme", "Y"), ("Beta", " x "), ("Gamma", "no")):
+        store.update_job(f"https://jobs.lever.co/{company.lower()}/1", applied=mark)
+    assert {j["id"] for j in tracker.applied_jobs()} == {ids["Acme"], ids["Beta"]}

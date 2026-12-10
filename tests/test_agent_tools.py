@@ -217,7 +217,7 @@ def test_system_prompt_formats_with_freshness_settings():
     for k, v in {"MAX_NEW_JOBS": 5, "MAX_PER_COMPANY": 2, "COMPANY_COOLDOWN_DAYS": 14,
                  "MAX_CROWDED_PER_RUN": 2}.items():
         monkeypatch.setattr(config, k, v)
-    text = system_prompt(today="2026-10-22", resume="r", criteria="c")
+    text = system_prompt(today="2026-10-22", background="r", criteria="c")
     monkeypatch.undo()
     assert f"up to {config.FRESH_DAYS} days old" in text and "{" not in text
     flat = " ".join(text.split())

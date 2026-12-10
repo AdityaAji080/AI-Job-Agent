@@ -26,7 +26,7 @@ def test_another_person_gets_their_own_markets_and_prompt():
     got = run_as(GERMANY, """
         import json
         from jobagent import config, filters, prompt, registry
-        text = prompt.system_prompt(today="2026-12-10", resume="r", criteria="c")
+        text = prompt.system_prompt(today="2026-12-10", background="r", criteria="c")
         print(json.dumps({
             "order": filters.MARKET_ORDER,
             "markets": {loc: filters.market_of(loc) for loc in [
@@ -59,7 +59,7 @@ def test_equal_shares_are_one_tier_and_side_markets_come_last():
         import json
         from jobagent import config, filters, prompt
         print(json.dumps({"tiers": config.MARKET_TIERS, "order": filters.MARKET_ORDER,
-                          "prompt": prompt.system_prompt(today="2026-12-10", resume="r", criteria="c"),
+                          "prompt": prompt.system_prompt(today="2026-12-10", background="r", criteria="c"),
                           "dublin_ca": filters.market_of("Dublin, CA"), "dublin": filters.market_of("Dublin")}))
     """)
     assert got["tiers"] == {"United Kingdom": 1, "Ireland": 1, "Remote (unspecified)": 2, "Unknown": 2,
@@ -81,7 +81,7 @@ def test_missing_or_unknown_markets_are_reported():
 
 def test_singapore_keeps_mycareersfuture_in_these_settings():
     # tests/conftest.py sets the original Singapore/India/Canada + US settings.
-    text = prompt.system_prompt(today="2026-12-10", resume="r", criteria="c")
+    text = prompt.system_prompt(today="2026-12-10", background="r", criteria="c")
     assert "**MyCareersFuture candidates.**" in text and "**Singapore first.**" in text
     assert "**India and Canada together, as equals.**" in text
     assert config.market_slots(6) == {"Singapore": 4, "India": 1, "Canada": 1}
@@ -89,7 +89,7 @@ def test_singapore_keeps_mycareersfuture_in_these_settings():
 
 def test_starter_boards_keep_only_those_with_jobs_in_the_markets(tmp_path, monkeypatch):
     from jobagent import seed
-    from jobagent.ats import Board, Posting
+    from jobagent.ats import Posting
     from jobagent.harvest import BoardResult, to_candidate
     monkeypatch.setattr(config, "BOARDS_CSV", tmp_path / "boards.csv")
     starter = tmp_path / "starter.csv"
@@ -114,6 +114,7 @@ def test_starter_boards_keep_only_those_with_jobs_in_the_markets(tmp_path, monke
 
 def test_a_run_without_an_api_key_stops_before_spending(tmp_path, monkeypatch, capsys):
     import asyncio
+
     from jobagent import agent
     for attr, rel in [("CRITERIA_PATH", "criteria.md"), ("CV_SOURCE_PATH", "cv.yaml")]:
         (tmp_path / rel).write_text("x")
@@ -147,7 +148,7 @@ def test_regions_are_kept_only_when_they_include_a_market():
 
 
 def test_criteria_headings_nest_under_the_prompt_section():
-    text = prompt.system_prompt(today="2026-12-10", resume="r", criteria="## The shape of the role\nX")
+    text = prompt.system_prompt(today="2026-12-10", background="r", criteria="## The shape of the role\nX")
     assert "### The shape of the role" in text and "\n## The shape of the role" not in text
 
 

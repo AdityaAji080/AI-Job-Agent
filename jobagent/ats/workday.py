@@ -11,7 +11,15 @@ from datetime import timedelta
 from urllib.parse import urlsplit
 
 from .. import config
-from .base import Board, BoardError, Posting, html_to_text, iso_date, request_json, today
+from .base import (
+    Board,
+    BoardError,
+    Posting,
+    html_to_text,
+    iso_date,
+    request_json,
+    today,
+)
 
 NAME = "workday"
 _LOCALE = re.compile(r"^[a-z]{2}(-[A-Z]{2})?$")

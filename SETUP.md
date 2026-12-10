@@ -124,7 +124,9 @@ countries).
 
 **Check:** `JOBAGENT_HOME=<data clone> python -m jobagent.cv baseline --out <data clone>/out`
 (outside the public fork: the PDF holds their contact details; don't commit it either) builds a
-PDF (needs `pdflatex`; see the README) without errors. Look at every page.
+PDF (needs `pdflatex`; see the README) without errors. It uses the first six bullets of each
+entry, so order each entry's bullets by importance. Look at every page. (A one-page layout
+may not hold every entry untailored; tailored CVs choose what fits.)
 
 ### 8. ⏸ STOP: confirm the CV
 Show the person the rendered PDF and a list of every number, date and title in the file.

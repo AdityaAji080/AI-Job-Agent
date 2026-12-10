@@ -36,14 +36,14 @@ jobs:
     timeout-minutes: 60
     env:
       JOBAGENT_HOME: private
-      # Where to search: required. See the README's Setup section.
+      # Where to search: required. See SETUP.md and the README's Configuration table.
       MARKET_SHARES: ${{ vars.MARKET_SHARES }}
       SIDE_MARKETS: ${{ vars.SIDE_MARKETS }}
       SEARCH_TERMS: ${{ vars.SEARCH_TERMS }}
     steps:
       - uses: actions/checkout@v5
 
-      # Your resume, criteria and tracker live in a separate private repository so
+      # Your CV source, criteria and tracker live in a separate private repository so
       # this one can be public. Set the repository variable DATA_REPO (owner/name)
       # and the secret DATA_REPO_TOKEN (fine-grained token, Contents: read & write).
       - uses: actions/checkout@v5

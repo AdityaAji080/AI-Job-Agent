@@ -13,7 +13,7 @@ the staleness rule in the criteria.
 
 ## Their background
 
-{resume}
+{background}
 
 ## What they're looking for
 
@@ -27,7 +27,7 @@ It then removed obvious non-matches: postings outside this person's markets, tit
 plainly not individual-contributor engineering or research (sales, recruiting, analysts,
 interns, engineering managers, directors, and roles in finance, marketing, HR or operations
 that name no engineering role), postings that are stale by the criteria's rule
-(posted over 90 days ago on the employer's own board with no current or future start,
+(posted over {stale_days} days ago on the employer's own board with no current or future start,
 intake or deadline named), and anything already tracked or already judged on an earlier
 run. What is left is the candidate pool. Pool listings come straight from the
 employer's own system{mcf_portal}, so they are first-party and open. You do
@@ -303,7 +303,7 @@ def market_order_text() -> str:
     return text
 
 
-def system_prompt(*, today: str, resume: str, criteria: str) -> str:
+def system_prompt(*, today: str, background: str, criteria: str) -> str:
     targets = [m for g in config.market_groups() for m in g]
     sg = "Singapore" in config.MARKET_TIERS
     aims = [f"three `find_boards` calls for {targets[0]}"] if targets else []
@@ -312,7 +312,7 @@ def system_prompt(*, today: str, resume: str, criteria: str) -> str:
     # criteria.md uses "##" headings; nest them under "What they're looking for".
     criteria = "\n".join("#" + line if line.startswith("## ") else line for line in criteria.splitlines())
     return SYSTEM_PROMPT.format(
-        today=today, resume=resume, criteria=criteria,
+        today=today, background=background, criteria=criteria, stale_days=config.STALE_DAYS,
         max_new=config.MAX_NEW_JOBS, max_company=config.MAX_PER_COMPANY,
         side_limits="".join(f", at most {n} in {m}" for m, n in config.SIDE_MARKETS.items()),
         fresh_days=config.FRESH_DAYS, old_days=config.OLD_DAYS,

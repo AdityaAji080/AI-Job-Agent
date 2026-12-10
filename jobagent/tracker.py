@@ -32,7 +32,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from jobagent import config
+from . import config, store
 
 OUTCOMES = ("rejected", "assessment", "interview", "offer")
 MARKS = ("yes", "no", "")
@@ -41,10 +41,6 @@ MARKS = ("yes", "no", "")
 def job_id(url: str) -> str:
     """Stable id for a job: the first 12 hex digits of the SHA-1 of its URL."""
     return hashlib.sha1(url.strip().encode("utf-8")).hexdigest()[:12]
-
-
-def _archive() -> Path:
-    return config.DATA_DIR / "archive" / "applied.csv"
 
 
 def _read(path: Path) -> tuple[list[str], list[dict]]:
@@ -95,7 +91,7 @@ def apply_outcomes(outcomes: list[dict]) -> list[dict]:
     """Write email outcomes into the `status` column of jobs.csv or archive/applied.csv."""
     want = {o["id"]: o["status"] for o in outcomes if o.get("status") in OUTCOMES}
     changed = []
-    for path in (config.JOBS_CSV, _archive()):
+    for path in (config.JOBS_CSV, store.archive_csv()):
         fields, rows = _read(path)
         hit = False
         for r in rows:
@@ -113,11 +109,11 @@ def apply_outcomes(outcomes: list[dict]) -> list[dict]:
 def applied_jobs() -> list[dict]:
     """Every job applied to, archived or still in jobs.csv, for matching employer emails."""
     out = []
-    for r in _read(_archive())[1]:
+    for r in _read(store.archive_csv())[1]:
         out.append({"id": job_id(r["url"]), "company": r["company"], "role": r["role"],
                     "applied_on": r.get("archived", ""), "status": r.get("status", "")})
     for r in _read(config.JOBS_CSV)[1]:
-        if (r.get("applied") or "").strip().lower() == "yes":
+        if store.is_applied(r):  # "yes", "y", "x", "done"... as the archive reads them
             out.append({"id": job_id(r["url"]), "company": r["company"], "role": r["role"],
                         "applied_on": r.get("date_added", ""), "status": r.get("status", "")})
     return out

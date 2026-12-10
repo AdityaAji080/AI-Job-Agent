@@ -1,6 +1,6 @@
 """Settings. Everything you are likely to tune lives here.
 
-Personal files (resume, criteria) and data (tracker, board registry) live under
+Personal files (CV source, criteria) and data (tracker, board registry) live under
 JOBAGENT_HOME, which defaults to ./private. In CI that folder is a checkout of a
 separate private repository, so this code repository can stay public.
 """
@@ -108,8 +108,7 @@ def market_groups() -> list[list[str]]:
 MAX_BUDGET_USD = float(os.environ.get("MAX_BUDGET_USD", "2.00"))
 # Share of MAX_BUDGET_USD held back from judging for a second, discovery-only session aimed
 # at the target markets with the fewest registered boards, whose pools keep returning the
-# same employers. The
-# judging session gets the rest; the discovery session gets whatever is left after it
+# same employers. The judging session gets the rest; the discovery session gets whatever is left after it
 # (at least this share), and is skipped when under DISCOVERY_MIN_USD. 0 turns it off.
 DISCOVERY_RESERVE = float(os.environ.get("DISCOVERY_RESERVE", "0.3"))
 DISCOVERY_MIN_USD = 0.25
@@ -336,7 +335,7 @@ MARKET_TIERS: dict[str, int] = {}
 for _tier, _group in enumerate(market_groups(), start=1):
     for _m in _group:
         MARKET_TIERS[_m] = _tier
-_n = len(MARKET_TIERS and set(MARKET_TIERS.values()))
+_n = len(set(MARKET_TIERS.values()))
 MARKET_TIERS.update({"Remote (unspecified)": _n + 1, "Unknown": _n + 1})
 MARKET_TIERS.update({_m: _n + 2 for _m in SIDE_MARKETS})
 

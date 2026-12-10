@@ -2,8 +2,8 @@
 
 When `add_jobs` records a pool candidate, its description is saved here. Jobs recorded
 before this existed, or found by open search, are re-read from their job board (or the
-page itself) by `ensure`. Saved text is the employer's own words and is treated as untrusted data by
-everything downstream.
+page itself) by `ensure`. Saved text is the employer's own words and is treated as
+untrusted data by everything downstream.
 
     python -m jobagent.postings URL [URL ...]   # re-read and save, e.g. for older tracker rows
 """
@@ -12,14 +12,18 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import json
 import re
 import sys
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
 
 from . import config, store
 from .ats import ADAPTERS, Board, Posting, detect_board
-from .ats.base import make_client
+from .ats.base import BoardError, html_to_text, make_client, request_json
 
 _HEADER_KEYS = ("company", "role", "url", "source", "saved")
 
@@ -83,10 +87,9 @@ async def _read_detail(client, adapter, posting: Posting) -> Posting:
 
 async def _from_mcf(client, url: str) -> Posting | None:
     mcf = ADAPTERS["mycareersfuture"]
-    m = _MCF_UUID.search(url.split("?")[0])
+    m = _MCF_UUID.search(url.split("?", maxsplit=1)[0])
     if not m:
         return None
-    from .ats.base import request_json
     data = await request_json(client, "GET", f"{mcf.API}/jobs/{m.group(1)}")
     posting = mcf._to_posting({**data, "uuid": data.get("uuid") or m.group(1)})
     if posting is None:
@@ -99,7 +102,7 @@ async def _from_workday(client, board: Board, url: str) -> Posting | None:
     """Workday boards are searched, not listed, so read the one posting by its path."""
     wd = ADAPTERS["workday"]
     host, site = board.slug.split("/", 1)
-    path = url.split("?")[0].split(f"/{site}", 1)[-1]
+    path = url.split("?", maxsplit=1)[0].split(f"/{site}", 1)[-1]
     if not path.startswith("/job/"):
         return None
     posting = Posting(ats="workday", board_slug=board.slug, company=board.company or host,
@@ -116,7 +119,6 @@ async def _from_smartrecruiters(client, board: Board, url: str) -> Posting | Non
     """SmartRecruiters boards are read only up to 2,000 postings (some, like Bosch, have
     more), so a posting missing from that list proves nothing. Read it by its id: the
     posting's own address answers 404 once it closes."""
-    from urllib.parse import urlsplit
     m = _SR_POSTING.match(urlsplit(url).path)
     if not m:
         return None
@@ -150,7 +152,6 @@ async def check(url: str, company: str = "") -> tuple[str, Posting | None]:
     Anything else that goes wrong (network trouble, a board found only by company
     name) is UNKNOWN, never CLOSED, so a flaky request can't retire a live job.
     """
-    from .ats.base import BoardError
     async with make_client() as client:
         try:
             if "mycareersfuture.gov.sg" in url:
@@ -213,12 +214,10 @@ def page_text(html_doc: str, role: str = "") -> str:
     """The posting's text from a careers page: its schema.org JobPosting description when
     the page has one (most careers sites and LinkedIn do, for search engines), else the
     page's visible text. Empty when neither looks like a posting."""
-    import json as _json
-    from .ats.base import html_to_text
     best = ""
     for block in _LD_JSON.findall(html_doc or ""):
         try:
-            data = _json.loads(block.strip())
+            data = json.loads(block.strip())
         except ValueError:
             continue
         for jp in _job_postings(data):
@@ -252,7 +251,6 @@ def _same_title(text: str, role: str) -> bool:
 async def read_page(url: str, role: str = "", client=None) -> str:
     """Fetch a careers page that isn't on a supported job board and return its posting
     text, or "" when the page can't be read or doesn't show the role. Never raises."""
-    import httpx
     own = client is None
     client = client or httpx.AsyncClient(
         timeout=config.HTTP_TIMEOUT, follow_redirects=True,

@@ -185,14 +185,6 @@ def test_pdf_is_named_after_the_candidate():
     assert pdf_filename({"name": ""}) == "CV.pdf"
 
 
-@needs_latex
-def test_rebuilding_replaces_an_old_cv_pdf(tmp_path):
-    (tmp_path / "cv.pdf").write_text("old")
-    pdf, _ = build(SOURCE, tailored(), tmp_path)
-    assert pdf.name == "Jane_Example_CV.pdf"
-    assert sorted(p.name for p in tmp_path.glob("*.pdf")) == ["Jane_Example_CV.pdf"]
-
-
 def _with_research(source=SOURCE):
     source = copy.deepcopy(source)
     source["projects"].append({"id": "paper", "title": "A Paper Under Review", "venue": "Workshop 2026",
@@ -275,3 +267,13 @@ def test_a_spill_over_is_pulled_back_onto_the_page_before(tmp_path):
     pdf, problems = build(SOURCE, cv, tmp_path, max_pages=2)
     assert page_count(pdf) == 1
     assert any(p.where == "fit" for p in problems)
+
+
+def test_baseline_keeps_within_the_bullet_limit():
+    from jobagent.cv.content import MAX_BULLETS_PER_ENTRY
+    source = copy.deepcopy(SOURCE)
+    role = source["experience"][0]
+    role["bullets"] = [{"id": f"b{i}", "text": f"Did thing {i}."} for i in range(MAX_BULLETS_PER_ENTRY + 3)]
+    cv = baseline(source)
+    assert [b["from"] for b in cv["experience"][0]["bullets"]] == [f"b{i}" for i in range(MAX_BULLETS_PER_ENTRY)]
+    assert not [p for p in check_content(source, cv) if p.level == "error"]
