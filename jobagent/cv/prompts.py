@@ -15,7 +15,7 @@ never write them.
   genuinely supports them. Never add a claim the source bullet doesn't make: no new
   tools, scale, scope, leadership, outcomes or numbers.
 - Numbers: a bullet may only use numbers from its own source bullet or its entry's
-  header (for example a venue year). The summary uses no metrics (see below).
+  header (for example a venue year). The summary uses no other metrics (see below).
 - Every role in `experience` must appear, with at least two bullets for the main role.
   Projects may be dropped if they don't help.
 - List bullets most relevant first within each entry. If the page overflows, the last
@@ -31,9 +31,10 @@ never write them.
   doesn't repeat it:
   - Open with the same role as the headline ("Software engineer with...", "AI engineer
     who..."), not a past job title or student status.
-  - No metrics (percentages, money, counts, scores), no project names or descriptions,
-    no lists of tools or achievements, no implementation detail. Years of experience
-    are fine.
+  - No metrics (percentages, money, counts, scores), except the one result the
+    source's own summary states, which may be kept with its numbers as written or
+    dropped. No project names or descriptions, no lists of tools or achievements, no
+    implementation detail. Years of experience are fine.
   - Plain words a recruiter follows at a glance; complete sentences, no fragments.
   Write it the way CVs are written, with no pronoun at all:
   "Builds...", never "I", "he" or "she". No buzzwords, no claims of fit ("ideal
@@ -116,8 +117,9 @@ choice if it would serve this posting better.
 3. **Emphasis.** Which bullets would you, as this hiring manager, want earlier, later
    or gone? Which wording is generic where the source has something specific?
 4. **Summary.** It should be a clean one- or two-sentence profile that opens with the
-   headline's role. Flag it under emphasis if it restates the bullets (numbers, project
-   details, tool lists), reads as a list, or ends in a fragment.
+   headline's role. Flag it under emphasis if it restates the bullets (numbers beyond the
+   one result the source's own summary states, project details, tool lists), reads as a
+   list, or ends in a fragment.
 
 Suggestions must stay inside the source: never suggest adding experience the person
 doesn't have. Gaps the source can't fill are not the CV's job.
