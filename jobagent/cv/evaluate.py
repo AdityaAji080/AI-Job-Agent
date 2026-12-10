@@ -2,7 +2,8 @@
 
     python -m jobagent.cv.evaluate pick --n 20
         choose (or extend) the case set, data/eval/cases.json: saved postings from the
-        tracker and the archive, spread across markets. The set only grows, so results
+        tracker and the archive, spread across role types (AI/ML, software, reliability
+        and infrastructure, customer-facing such as forward deployed engineer). The set only grows, so results
         stay comparable from one run to the next.
     python -m jobagent.cv.evaluate run [--configs current,sonnet-draft,no-revise] [--cases 20]
                                        [--max-usd 15]
@@ -27,6 +28,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -65,6 +67,27 @@ EST_USD_PER_JUDGEMENT = 0.15  # two judge calls (both orders)
 EST_USD_PER_RESEARCH = 0.10   # a company not researched in the last 45 days
 
 
+ROLE_TYPES = [
+    ("Customer-facing / FDE", re.compile(
+        r"forward.deployed|\bfde\b|solutions? (engineer|architect)|customer engineer|"
+        r"deployment engineer|implementation|transformation|field engineer", re.I)),
+    ("AI / ML", re.compile(
+        r"research (engineer|scientist)|scientist|researcher|machine learning|\bml\b|\bai\b|"
+        r"computer vision|perception|data scien|\bllm|agentic|\bnlp\b", re.I)),
+    ("Reliability / infrastructure", re.compile(
+        r"reliability|\bsre\b|devops|platform|infrastructure|network|cloud", re.I)),
+]
+OTHER_ROLE = "Software / other"
+
+
+def role_type(title: str) -> str:
+    """A rough role family from the title, for spreading cases and reading results."""
+    for name, rx in ROLE_TYPES:
+        if rx.search(title or ""):
+            return name
+    return OTHER_ROLE
+
+
 def _dir() -> Path:
     return config.DATA_DIR / "eval"
 
@@ -92,7 +115,7 @@ def load_cases() -> list[dict]:
 
 def pick(n: int) -> list[dict]:
     """Extend the case set to n cases. Existing cases stay; new ones are spread across
-    markets in a fixed pseudo-random order, so the same data gives the same set."""
+    role types in a fixed pseudo-random order, so the same data gives the same set."""
     cases = load_cases()
     have = {c["url"] for c in cases}
     pool: dict[str, list[dict]] = {}
@@ -104,16 +127,18 @@ def pick(n: int) -> list[dict]:
         if not saved or len(saved.get("text", "")) < MIN_POSTING_CHARS:
             continue
         have.add(url)
-        pool.setdefault(r.get("market") or "Unknown", []).append(
+        kind = role_type(r.get("role", ""))
+        pool.setdefault(kind, []).append(
             {"url": url, "company": r.get("company", ""), "role": r.get("role", ""),
-             "market": r.get("market", "")})
-    for market in pool:
-        pool[market].sort(key=lambda c: hashlib.sha1(c["url"].encode()).hexdigest())
-    markets = sorted(pool, key=lambda m: -len(pool[m]))
+             "market": r.get("market", ""), "role_type": kind})
+    for kind in pool:
+        # Fixed pseudo-random order, markets interleaved within each role type.
+        pool[kind].sort(key=lambda c: hashlib.sha1(c["url"].encode()).hexdigest())
+    kinds = sorted(pool, key=lambda k: -len(pool[k]))
     while len(cases) < n and any(pool.values()):
-        for m in markets:
-            if pool[m] and len(cases) < n:
-                case = pool[m].pop(0)
+        for k in kinds:
+            if pool[k] and len(cases) < n:
+                case = pool[k].pop(0)
                 case["id"] = postings.posting_id(case["url"])[:10]
                 cases.append(case)
     _dir().mkdir(parents=True, exist_ok=True)
@@ -157,8 +182,41 @@ def run_setup(client, source: dict, case: dict, name: str, out: Path, log=print)
         "first_pass_errors": record.get("first_pass_errors", 0),
         "repairs": sum(s["step"] == "repair" for s in steps),
         "revised": any(s["step"] == "revise" for s in steps),
+        "lead": lead_of(cv),
         "cv": cv,
     }
+
+
+def lead_of(cv: dict) -> dict:
+    """What a reader sees first: the headline, the leading project, and the first bullets
+    of the main role. Shows whether tailoring changes emphasis by role type."""
+    exp = (cv.get("experience") or [{}])[0]
+    projects = cv.get("projects") or []
+    return {"headline": cv.get("headline") or "(default)",
+            "section_order": cv.get("section_order", ""),
+            "first_project": projects[0].get("id", "") if projects else "",
+            "main_role_first": [b.get("from", "") for b in (exp.get("bullets") or [])[:2]]}
+
+
+def leads_by_role(results: list[dict], name: str = REFERENCE) -> dict:
+    """For one setup: per role type, how often each headline, leading project and leading
+    main-role bullet was chosen."""
+    from collections import Counter
+    out: dict[str, dict] = {}
+    for r in results:
+        s = r["setups"].get(name)
+        if not s or not s.get("ok") or not s.get("lead"):
+            continue
+        kind = r["case"].get("role_type") or role_type(r["case"].get("role", ""))
+        d = out.setdefault(kind, {"cases": 0, "headline": Counter(), "first_project": Counter(),
+                                  "main_role_first": Counter()})
+        d["cases"] += 1
+        d["headline"][s["lead"]["headline"]] += 1
+        d["first_project"][s["lead"]["first_project"]] += 1
+        d["main_role_first"].update(s["lead"]["main_role_first"][:1])
+    return {k: {"cases": v["cases"], **{f: dict(v[f].most_common()) for f in
+                                        ("headline", "first_project", "main_role_first")}}
+            for k, v in out.items()}
 
 
 # ---------------------------------------------------------------- the judge
@@ -268,6 +326,19 @@ def summarise(results: list[dict], names: list[str]) -> dict:
     return out
 
 
+def leads_markdown(leads: dict) -> str:
+    if not leads:
+        return ""
+    fmt = lambda d: ", ".join(f"{k} ({n})" for k, n in d.items()) or "-"
+    lines = ["", "### What the current pipeline put first, by role type", "",
+             "| Role type | CVs | Headline | First project | First bullet of the main role |",
+             "| --- | --- | --- | --- | --- |"]
+    for kind, d in sorted(leads.items()):
+        lines.append(f"| {kind} | {d['cases']} | {fmt(d['headline'])} | {fmt(d['first_project'])} | "
+                     f"{fmt(d['main_role_first'])} |")
+    return "\n".join(lines) + "\n"
+
+
 def summary_markdown(summary: dict, run_id: str) -> str:
     lines = [f"## CV tailoring evaluation {run_id}", "",
              f"Judge: {JUDGE_MODEL}, blind, both orders (a win needs both). Costs exclude "
@@ -331,13 +402,15 @@ def run(client, source: dict, names: list[str], n_cases: int, max_usd: float, lo
 
 def _write(root: Path, run_id: str, results: list[dict], names: list[str], spent: float) -> None:
     summary = summarise(results, names)
+    leads = leads_by_role(results)
     slim = [{**r, "setups": {k: {kk: vv for kk, vv in v.items() if kk != "cv"} for k, v in r["setups"].items()}}
             for r in results]
     (root / "results.json").write_text(json.dumps(
         {"run": run_id, "judge": JUDGE_MODEL, "spent_usd": round(spent, 2),
-         "setups": {n: CONFIGS[n].__dict__ for n in names}, "summary": summary, "cases": slim},
+         "setups": {n: CONFIGS[n].__dict__ for n in names}, "summary": summary,
+         "leads_by_role": leads, "cases": slim},
         indent=1, ensure_ascii=False), encoding="utf-8")
-    md = summary_markdown(summary, run_id)
+    md = summary_markdown(summary, run_id) + leads_markdown(leads)
     (root / "summary.md").write_text(md, encoding="utf-8")
 
 

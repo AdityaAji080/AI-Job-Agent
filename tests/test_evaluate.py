@@ -28,15 +28,24 @@ def add_jobs(n, market="Singapore", text_len=1000):
     return jobs
 
 
-def test_pick_spreads_markets_and_only_grows(data):
-    add_jobs(4, "Singapore")
-    add_jobs(2, "India")
+def test_role_types():
+    assert evaluate.role_type("Forward Deployed Engineer") == "Customer-facing / FDE"
+    assert evaluate.role_type("Machine Learning Engineer II") == "AI / ML"
+    assert evaluate.role_type("Site Reliability Engineer") == "Reliability / infrastructure"
+    assert evaluate.role_type("Senior Backend Engineer") == "Software / other"
+
+
+def test_pick_spreads_role_types_and_only_grows(data):
+    add_jobs(4, "Singapore")                         # "ML Engineer": AI / ML
+    store.append_jobs([{"company": "Be", "role": "Backend Engineer", "url": "https://jobs.lever.co/be/1",
+                        "market": "India", "location": "India", "why": "fits"}])
+    postings.save(url="https://jobs.lever.co/be/1", company="Be", role="Backend Engineer", text="x" * 900)
     add_jobs(1, "Canada", text_len=100)              # too short to be a case
     first = evaluate.pick(3)
-    assert [c["market"] for c in first] == ["Singapore", "India", "Singapore"]
+    assert [c["role_type"] for c in first] == ["AI / ML", "Software / other", "AI / ML"]
     again = evaluate.pick(5)
     assert again[:3] == first and len(again) == 5    # existing cases stay, in order
-    assert len(evaluate.pick(50)) == 6               # all usable postings
+    assert len(evaluate.pick(50)) == 5               # all usable postings
 
 
 class JudgingClient:
@@ -96,7 +105,9 @@ def test_run_tailors_each_setup_judges_against_current_and_summarises(data, monk
     assert s["no-revise"]["mean_cost_usd"] < s["current"]["mean_cost_usd"]
     # nothing written to the real applications folder
     assert not (data / "applications").exists()
-    assert "| no-revise |" in (root / "summary.md").read_text()
+    md = (root / "summary.md").read_text()
+    assert "| no-revise |" in md and "What the current pipeline put first" in md
+    assert res["leads_by_role"]["AI / ML"]["cases"] == 2
 
 
 def test_models_are_restored_after_a_setup(data):
