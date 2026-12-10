@@ -29,9 +29,9 @@ def data(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- 1. the run starts where the prompt says
 
 def test_the_kickoff_starts_with_the_first_market_the_prompt_names():
-    from jobagent.prompt import SYSTEM_PROMPT
+    from jobagent.prompt import system_prompt
     assert agent.kickoff_start() == "Begin with Singapore."
-    assert "**Singapore first.**" in SYSTEM_PROMPT
+    assert "**Singapore first.**" in system_prompt(today="2026-10-22", resume="r", criteria="c")
 
 
 # ---------------------------------------------------------------- 2. runs.csv keeps its columns

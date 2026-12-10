@@ -14,7 +14,8 @@ from . import config
 from .ats import Board, detect_board
 from .ats import mycareersfuture
 
-BUILTIN_SOURCES = [mycareersfuture.BOARD]
+# MyCareersFuture lists Singapore jobs only, so it is searched only when Singapore is a market.
+BUILTIN_SOURCES = [mycareersfuture.BOARD] if "Singapore" in config.MARKET_TIERS else []
 
 
 @dataclass

@@ -179,5 +179,6 @@ def test_before_the_fair_look_the_slot_is_held_and_the_refusal_says_how_many_mor
 
 
 def test_release_threshold_reaches_the_prompt():
-    from jobagent.prompt import SYSTEM_PROMPT
-    assert "{release_after}" in SYSTEM_PROMPT and "Spare slots." in SYSTEM_PROMPT
+    from jobagent.prompt import system_prompt
+    text = system_prompt(today="2026-10-22", resume="r", criteria="c")
+    assert f"judged {config.MARKET_RELEASE_AFTER} of its candidates" in text and "Spare slots." in text
