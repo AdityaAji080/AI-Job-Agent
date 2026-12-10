@@ -1,0 +1,84 @@
+"""The tracker page sync: marks and email outcomes written back to the CSVs."""
+import json
+
+import pytest
+
+from jobagent import config, store, tracker
+
+
+@pytest.fixture
+def data(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(config, "JOBS_CSV", tmp_path / "data" / "jobs.csv")
+    monkeypatch.setattr(config, "SEEN_CSV", tmp_path / "data" / "seen.csv")
+    monkeypatch.setenv("DATA_REPO", "jane/job-agent-data")
+    (tmp_path / "data").mkdir()
+    return tmp_path
+
+
+def add(*companies):
+    store.append_jobs([{"company": c, "role": f"{c} Engineer", "url": f"https://jobs.lever.co/{c.lower()}/1",
+                        "market": "Singapore", "location": "Singapore", "why": "fits"} for c in companies])
+    return {c: tracker.job_id(f"https://jobs.lever.co/{c.lower()}/1") for c in companies}
+
+
+def rows(path):
+    import csv
+    with open(path, encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def test_marks_set_and_clear_applied(data):
+    ids = add("Acme", "Beta", "Gamma")
+    changed = tracker.apply_marks([{"id": ids["Acme"], "applied": "yes"}, {"id": ids["Beta"], "applied": "no"},
+                                   {"id": "nosuchjob000", "applied": "yes"}, {"id": ids["Gamma"], "applied": "maybe"}])
+    assert [c["company"] for c in changed] == ["Acme", "Beta"]
+    got = {r["company"]: r["applied"] for r in rows(config.JOBS_CSV)}
+    assert got == {"Acme": "yes", "Beta": "no", "Gamma": ""}
+    assert tracker.apply_marks([{"id": ids["Acme"], "applied": "yes"}]) == []   # nothing new
+    tracker.apply_marks([{"id": ids["Acme"], "applied": ""}])                    # undo
+    assert rows(config.JOBS_CSV)[0]["applied"] == ""
+
+
+def test_writes_keep_crlf_line_endings(data):
+    ids = add("Acme")
+    tracker.apply_marks([{"id": ids["Acme"], "applied": "yes"}])
+    raw = config.JOBS_CSV.read_bytes()
+    assert raw.count(b"\r\n") == 2 and b"\n" not in raw.replace(b"\r\n", b"")
+
+
+def test_outcomes_reach_jobs_and_archive(data):
+    ids = add("Acme", "Beta")
+    arch = config.DATA_DIR / "archive"
+    arch.mkdir()
+    fields = list(rows(config.JOBS_CSV)[0].keys()) + ["archived", "folder"]
+    old = {f: "" for f in fields} | {"company": "Old", "role": "R", "url": "https://x.example/old",
+                                     "status": "new", "applied": "yes", "archived": "2026-11-01"}
+    tracker._write(arch / "applied.csv", fields, [old])
+    changed = tracker.apply_outcomes([{"id": ids["Acme"], "status": "interview"},
+                                      {"id": tracker.job_id("https://x.example/old"), "status": "rejected"},
+                                      {"id": ids["Beta"], "status": "hired?"}])
+    assert {(c["company"], c["status"]) for c in changed} == {("Acme", "interview"), ("Old", "rejected")}
+    assert rows(arch / "applied.csv")[0]["status"] == "rejected"
+    assert {r["company"]: r["status"] for r in rows(config.JOBS_CSV)} == {"Acme": "interview", "Beta": "new"}
+
+
+def test_applied_jobs_lists_archive_and_live_yes(data):
+    ids = add("Acme", "Beta")
+    tracker.apply_marks([{"id": ids["Beta"], "applied": "yes"}])
+    assert [j["company"] for j in tracker.applied_jobs()] == ["Beta"]
+
+
+def test_snapshot_and_stale(data, tmp_path):
+    ids = add("Acme", "Beta")
+    doc = tracker.snapshot()
+    assert doc["count"] == 2 and doc["repo"] == "jane/job-agent-data" and doc["daily_goal"] == 6
+    assert {j["id"] for j in doc["jobs"]} == set(ids.values())
+    assert tracker.snapshot()["hash"] == doc["hash"]                     # stable
+    tracker.apply_marks([{"id": ids["Acme"], "applied": "yes"}])
+    assert tracker.snapshot()["hash"] != doc["hash"]                     # changes with the CSV
+    assert tracker.stale_marks([{"id": ids["Acme"]}, {"id": "gone00000000"}]) == ["gone00000000"]
+    out = tmp_path / "snap.json"
+    tracker.main(["snapshot", str(out)])
+    assert json.loads(out.read_text())["count"] == 2
