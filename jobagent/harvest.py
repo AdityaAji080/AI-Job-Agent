@@ -235,6 +235,10 @@ def _main() -> int:
     ap.add_argument("urls", nargs="*", help="board or posting URLs to check instead of the registry")
     ap.add_argument("--show", type=int, default=5, help="candidates to print per board")
     args = ap.parse_args()
+    problem = config.check_markets()
+    if problem:
+        print(problem, file=sys.stderr)
+        return 2
 
     if args.urls:
         boards = [b for b in (detect_board(u) for u in args.urls) if b]

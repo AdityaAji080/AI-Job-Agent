@@ -100,6 +100,10 @@ def data(tmp_path, monkeypatch):
     async def unknown(url, company=""):  # job boards unreachable: use the saved text
         return postings.UNKNOWN, None
     monkeypatch.setattr(postings, "check", unknown)
+
+    async def no_page(url, role="", client=None):  # and the page itself can't be read
+        return ""
+    monkeypatch.setattr(postings, "read_page", no_page)
     return tmp_path
 
 

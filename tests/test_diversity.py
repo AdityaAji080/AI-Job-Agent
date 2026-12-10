@@ -181,6 +181,7 @@ def test_budget_is_split_between_judging_and_discovery(tmp_path, monkeypatch, ju
     monkeypatch.setattr(agent, "harvest", no_harvest)
     monkeypatch.setattr("sys.argv", ["agent"])
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     calls = _fake_sessions(monkeypatch, [judging_cost, 0.8])
     assert asyncio.run(agent.main()) == 0
     assert calls[0][1] == pytest.approx(2.1)
@@ -188,7 +189,7 @@ def test_budget_is_split_between_judging_and_discovery(tmp_path, monkeypatch, ju
     row = list(csv.DictReader(open(config.RUNS_CSV, encoding="utf-8")))[-1]
     if discovery:
         assert calls[1][1] == pytest.approx(3.0 - judging_cost)
-        assert "discovery session" in calls[1][0] and "India first" in calls[1][0]
+        assert "discovery session" in calls[1][0] and "Do step B for Singapore, India and Canada" in calls[1][0]
         assert row["cost_usd"] == f"{judging_cost + 0.8:.2f}" and row["turns"] == "20"
         assert "Discovery session: summary 2" in row["summary"]
     else:
