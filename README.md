@@ -114,6 +114,9 @@ example/profile/  sample CV source, criteria and fit keywords
 
 Personal files live in a **separate private repository**, so this one can be public.
 
+> **Have an AI agent do it:** give a coding agent this repo's link and ask it to follow
+> [SETUP.md](SETUP.md). It does the steps below and stops when it needs you.
+
 1. **Create the private data repo** (for example `job-agent-data`) with this layout:
 
    ```
