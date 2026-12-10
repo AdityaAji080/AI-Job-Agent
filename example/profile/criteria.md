@@ -1,18 +1,19 @@
 ## The shape of the role
 
-Machine learning and backend engineering roles that ship to production.
+Backend and machine learning engineering roles that ship to production.
 Research engineering counts. Analytics-only work does not.
 
 ## Seniority
 
-Years of experience are not a filter; record them in the experience column. Skip only if the listing hard-requires a PhD.
+Years of experience are not a filter; record them in the experience column. Skip only if
+the listing hard-requires a PhD. People-management roles are out of scope.
 
 ## Markets and work authorization
 
 In priority order (the run's slots are split by `MARKET_SHARES`):
-1. Singapore — needs an Employment Pass from the employer.
-2. India and Canada, equally — no sponsorship needed.
-3. United States — needs employer paperwork; skip if the listing requires citizenship.
+1. Canada — citizen, no sponsorship needed. Any city, or remote within Canada.
+2. United States — needs employer paperwork (TN); skip if the listing requires US
+   citizenship, a green card or a security clearance.
 
 ## Skip only for these
 
@@ -25,4 +26,5 @@ In priority order (the run's slots are split by `MARKET_SHARES`):
 
 ## Where to look
 
-LLM tooling, model evaluation, applied AI, computer vision in production.
+Logistics and marketplace companies, fintech, developer tooling, applied ML in production.
+Favour smaller and less famous employers as much as household names.

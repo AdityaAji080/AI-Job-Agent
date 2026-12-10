@@ -242,7 +242,7 @@ def test_jobs_without_posting_text_are_counted_not_drafted(data):
 def test_apply_updates_keeps_edits_made_during_the_run(data):
     url = track(1)
     state = batch.load_state()
-    state["tracker_updates"][url] = "applications/a/cv.pdf"
+    state["tracker_updates"][url] = {"cv": "applications/a/cv.pdf"}
     batch.save_state(state)
     store.update_job(url, applied="Yes")  # you marked it applied while the batch ran
     batch.apply_updates()
@@ -260,6 +260,7 @@ def test_batch_cost_halves_tokens_but_not_searches():
 
 def _fake_board(monkeypatch, postings_on_board=(), error=None):
     import asyncio as _a
+
     from jobagent.ats import ADAPTERS, Posting
 
     async def fetch(client, board):
@@ -348,16 +349,16 @@ def test_a_letter_api_error_or_failed_checks_leave_the_cv_alone(data):
     assert updates[unfixable]["cover_letter"] == "failed: letter checks still failing after repairs"
 
 
-def test_apply_updates_reads_old_and_new_shapes(data):
-    old, new = track(1), track(2)
+def test_apply_updates_writes_cv_and_letter_columns(data):
+    a, b = track(1), track(2)
     state = batch.load_state()
-    state["tracker_updates"] = {old: "applications/a/cv.pdf",
-                                new: {"cv": "applications/b/cv.pdf", "cover_letter": "not needed"}}
+    state["tracker_updates"] = {a: {"cv": "applications/a/Jane_Example_CV.pdf"},
+                                b: {"cv": "applications/b/Jane_Example_CV.pdf", "cover_letter": "not needed"}}
     batch.save_state(state)
     assert batch.apply_updates() == 2
     rows = {j["url"]: j for j in store.read_jobs()}
-    assert (rows[old]["cv"], rows[old]["cover_letter"]) == ("applications/a/cv.pdf", "")
-    assert (rows[new]["cv"], rows[new]["cover_letter"]) == ("applications/b/cv.pdf", "not needed")
+    assert (rows[a]["cv"], rows[a]["cover_letter"]) == ("applications/a/Jane_Example_CV.pdf", "")
+    assert (rows[b]["cv"], rows[b]["cover_letter"]) == ("applications/b/Jane_Example_CV.pdf", "not needed")
 
 
 @needs_latex

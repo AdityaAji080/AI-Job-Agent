@@ -18,6 +18,7 @@ cover_letter.json.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
@@ -258,8 +259,6 @@ def _write_letter(step, source: dict, posting: dict, cv: dict, notes: str, decis
 def tailor_url(client, source: dict, url: str, *, posting_file: Path | None = None,
                company: str = "", role: str = "", log=print, force_letter: bool = False) -> Result:
     """Look the job up in the tracker, get its posting text, tailor, and note the CV."""
-    import asyncio
-
     row = next((j for j in store.read_jobs() if store.job_key(j.get("url", "")) == store.job_key(url)), {})
     company = company or row.get("company", "")
     role = role or row.get("role", "")

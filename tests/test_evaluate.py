@@ -6,7 +6,7 @@ import pytest
 
 from jobagent import config, postings, store
 from jobagent.cv import evaluate, llm
-from tests.test_tailor import READY, REVISE, SOURCE, good_cv, json_reply
+from tests.test_tailor import REVISE, SOURCE, good_cv, json_reply
 
 needs_latex = pytest.mark.skipif(not shutil.which("pdflatex"), reason="pdflatex not installed")
 
@@ -114,7 +114,7 @@ def test_models_are_restored_after_a_setup(data):
     before = llm.DRAFT_MODEL, llm.REVIEW_MODEL
     with evaluate._models(evaluate.CONFIGS["sonnet-draft"]):
         assert llm.DRAFT_MODEL == evaluate.SONNET
-    assert (llm.DRAFT_MODEL, llm.REVIEW_MODEL) == before
+    assert before == (llm.DRAFT_MODEL, llm.REVIEW_MODEL)
 
 
 def test_budget_cap_stops_the_run(data, monkeypatch):

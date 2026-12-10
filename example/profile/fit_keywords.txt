@@ -1,21 +1,18 @@
-# Example: what makes a job a strong fit. Copy to your private profile/ and edit.
-# One rule per line: <weight> <regex>. Title matches count 3x. Only affects ordering, never filters.
+# Example: what makes a job a strong fit for Jane Example (backend + ML). Copy to your
+# private profile/ and rewrite for yourself.
+# One rule per line: <weight> <regex>. A title match counts 3x a description match; each
+# rule counts once. Only affects the order candidates are judged in, never what is kept.
 
-# Research: synthetic media detection, diffusion models, evaluation
-3 synthetic media|deepfake|ai[- ]generated (content|image|media)|content (safety|integrity|provenance)|media forensics|diffusion
-3 \bevals?\b|evaluation|benchmark
+# The roles Jane wants most
+3 backend|platform engineer|distributed systems|data infrastructure
+3 machine learning engineer|\bml engineer\b|\bmle\b|applied (ml|ai)|mlops
 
-# Role shapes that fit the background
-3 forward[- ]deployed|deployment engineer|deployed (ai |software )?engineer|applied ai engineer|solutions engineer|customer engineer
-3 computer vision|perception|image (recognition|classification|understanding)
-3 \bllms?\b|large language model|agentic|ai agents?|generative ai|genai
+# Her strongest experience
+2 kafka|event[- ]driven|stream(ing)? processing
+2 pricing|logistics|delivery|forecast
+2 \bpython\b|\bgo\b|golang
 
-# Systems experience from the terminal work
-2 real[- ]time|embedded|firmware|safety[- ]critical|fault[- ]toleran|high[- ]availability
-2 robotic|autonomous|autonomy|\bros2?\b|slam|sensor fusion|\bgnss\b|\bgps\b|lidar
-2 c\+\+|\brust\b
-
-# Tools and adjacent work
-1 pytorch|hugging ?face|opencv
-1 inference|model serving|mlops
-1 maritime|container terminal|port operations|logistics
+# Adjacent tools and work
+1 postgres|kubernetes|\bk8s\b
+1 pytorch|scikit|uncertainty|calibration
+1 on[- ]call|incident|reliability

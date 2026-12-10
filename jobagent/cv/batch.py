@@ -34,7 +34,7 @@ import os
 import time
 from datetime import date
 
-from .. import archive, config, postings, store
+from .. import config, postings, store
 from . import letter as letters
 from . import llm
 from .content import check_content
@@ -44,7 +44,7 @@ from .tailor import MAX_REPAIRS, cached_notes, letter_column, out_dir_for, save_
 STATE_FILE = "tailor_state.json"
 # A tracker row is tailored when its status is still new and it hasn't been applied to.
 OPEN_STATUSES = {"", "new"}
-APPLIED = archive.APPLIED | archive.DECLINED  # marked either way: no CV needed
+APPLIED = store.APPLIED | store.DECLINED  # marked either way: no CV needed
 PREPARE_CONCURRENCY = 6
 LETTER_STAGES = ("letter", "letter_review", "letter_revise", "letter_repair")
 
@@ -77,8 +77,7 @@ def apply_updates() -> int:
     state = load_state()
     done = 0
     for url, value in list(state["tracker_updates"].items()):
-        fields = value if isinstance(value, dict) else {"cv": value}  # older state: the CV path alone
-        store.update_job(url, **fields)  # a row deleted meanwhile is simply skipped
+        store.update_job(url, **value)  # a row deleted meanwhile is simply skipped
         del state["tracker_updates"][url]
         done += 1
     save_state(state)
@@ -106,9 +105,9 @@ def _no_longer_needed(row: dict | None) -> str:
     """Why a tracker row no longer wants a CV, or "" if it still does."""
     if row is None:
         return "no longer in the tracker"
-    if row.get("applied", "").strip().lower() in archive.APPLIED:
+    if row.get("applied", "").strip().lower() in store.APPLIED:
         return "marked applied"
-    if row.get("applied", "").strip().lower() in archive.DECLINED:
+    if row.get("applied", "").strip().lower() in store.DECLINED:
         return "marked not applying"
     if row.get("status", "").strip().lower() not in OPEN_STATUSES:
         return f"status is {row.get('status', '').strip()}"
@@ -220,9 +219,7 @@ def build_requests(state: dict, source: dict) -> tuple[list[dict], dict]:
             errors = [p for p in check_content(source, job["cv"]) if p.level == "error"]
             params = llm.repair_request(source, posting, job["cv"], errors)
         elif stage == "letter":
-            decision = job.get("decision")
-            why = letters.why(decision) if letters.wanted(decision) else "requested by hand"
-            params = llm.letter_request(source, posting, job["cv"], notes, why)
+            params = llm.letter_request(source, posting, job["cv"], notes, letters.why(job.get("decision")))
         elif stage == "letter_review":
             params = llm.letter_critique_request(source, posting, job["cv"], job["letter"], notes)
         elif stage == "letter_revise":
@@ -317,7 +314,7 @@ def _record(job: dict, problems: list, error: str = "") -> dict:
             "steps": job["steps"], "company_notes": cached_notes(job["company"]) or "",
             "draft": job.get("draft"), "review": job.get("review"), "final": job.get("cv"),
             "problems": [str(p) for p in problems], "error": error,
-            "cover_letter": {"decision": job.get("decision"), "forced": bool(job.get("force_letter")),
+            "cover_letter": {"decision": job.get("decision"), "forced": False,
                              "draft": job.get("letter_draft"), "review": job.get("letter_review"),
                              "final": job.get("letter"), "problems": job.get("letter_problems", []),
                              "error": job.get("letter_error", "")},
@@ -325,7 +322,8 @@ def _record(job: dict, problems: list, error: str = "") -> dict:
 
 
 def _wants_letter(job: dict) -> bool:
-    return bool(job.get("force_letter")) or letters.wanted(job.get("decision"))
+    # Forcing a letter is for one job at standard prices (tailor --letter), never a batch.
+    return letters.wanted(job.get("decision"))
 
 
 def _write(out, name: str, data) -> None:
@@ -386,8 +384,7 @@ def advance_local(state: dict, source: dict, results: dict, log) -> None:
                 _write(out, "review.json", _record(job, problems))
                 state["tracker_updates"][job["url"]] = {
                     "cv": str(pdf.relative_to(config.DATA_DIR)),
-                    "cover_letter": letter_column(job.get("decision"), letter_pdf, job.get("letter_error", ""),
-                                                  forced=bool(job.get("force_letter")))}
+                    "cover_letter": letter_column(job.get("decision"), letter_pdf, job.get("letter_error", ""))}
                 results["tailored"].append(job)
                 if letter_pdf is not None:
                     results.setdefault("letters", []).append(job)

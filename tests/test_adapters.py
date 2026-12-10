@@ -1,7 +1,17 @@
 import pytest
 
-from jobagent.ats import (Board, ashby, detect_board, greenhouse, lever, recruitee, smartrecruiters,
-                          unsupported_system, workable, workday)
+from jobagent.ats import (
+    Board,
+    ashby,
+    detect_board,
+    greenhouse,
+    lever,
+    recruitee,
+    smartrecruiters,
+    unsupported_system,
+    workable,
+    workday,
+)
 from tests.fixtures import payloads as P
 
 

@@ -171,7 +171,7 @@ def revise_request(source: dict, posting: dict, cv: dict, review: dict) -> dict:
         "messages": [{"role": "user", "content": "\n\n".join([
             _posting_block(posting),
             f"<draft_cv>\n{_cv_json(cv)}\n</draft_cv>",
-            f"<review>\n{json.dumps(review, indent=1, ensure_ascii=False)}\n</review>",
+            f"<review>\n{_json(review)}\n</review>",
             prompts.REVISE])}],
     }
 

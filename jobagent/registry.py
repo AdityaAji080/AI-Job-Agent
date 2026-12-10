@@ -11,8 +11,7 @@ from dataclasses import dataclass, fields
 from datetime import date
 
 from . import config
-from .ats import Board, detect_board
-from .ats import mycareersfuture
+from .ats import Board, detect_board, mycareersfuture
 
 # MyCareersFuture lists Singapore jobs only, so it is searched only when Singapore is a market.
 BUILTIN_SOURCES = [mycareersfuture.BOARD] if "Singapore" in config.MARKET_TIERS else []

@@ -13,6 +13,19 @@ COLUMNS = ["date_added", "company", "role", "location", "market", "posted", "dea
            "compensation", "experience", "url", "why", "status", "applied", "cv", "cover_letter"]
 SEEN_COLUMNS = ["key", "decision", "reason", "company", "role", "date"]
 
+# What you can type in the tracker's `applied` column (case and spaces ignored).
+APPLIED = {"yes", "y", "true", "1", "x", "applied", "done"}
+DECLINED = {"no", "n", "false", "0", "skip", "skipped", "pass", "not applying", "won't apply"}
+
+
+def is_applied(row: dict) -> bool:
+    return (row.get("applied") or "").strip().lower() in APPLIED
+
+
+def is_declined(row: dict) -> bool:
+    """Marked as not applying (applied = no)."""
+    return (row.get("applied") or "").strip().lower() in DECLINED
+
 # Query parameters that identify a job (everything else, like utm_*, is noise).
 _ID_PARAMS = {"gh_jid", "jid", "jobid", "job_id", "id", "jobreqid", "req", "reqid", "pid", "positionid"}
 

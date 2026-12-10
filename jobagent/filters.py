@@ -137,8 +137,6 @@ def experience_range(hints: list[str]) -> str:
 
 
 _PHD = re.compile(r"\bph\.?\s?d\b|doctoral|doctorate", re.I)
-
-
 _SENTENCE = re.compile(r"[^.;!?\n]+")
 _EXPERIENCE_WORDS = re.compile(r"experience|industry|professional|working|track record", re.I)
 

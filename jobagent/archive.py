@@ -27,8 +27,6 @@ from pathlib import Path
 
 from . import config, postings, store
 
-APPLIED = {"yes", "y", "true", "1", "x", "applied", "done"}
-DECLINED = {"no", "n", "false", "0", "skip", "skipped", "pass", "not applying", "won't apply"}
 EXTRA_COLUMNS = ["archived", "folder"]
 
 
@@ -36,20 +34,7 @@ def archive_dir() -> Path:
     return store.archive_csv().parent
 
 
-def archive_csv() -> Path:
-    return store.archive_csv()
-
-
-def is_applied(row: dict) -> bool:
-    return (row.get("applied") or "").strip().lower() in APPLIED
-
-
-def is_declined(row: dict) -> bool:
-    """Marked as not applying (applied = no)."""
-    return (row.get("applied") or "").strip().lower() in DECLINED
-
-
-read_archived = store.read_archived
+is_applied, is_declined = store.is_applied, store.is_declined
 
 
 def _application_folder(row: dict) -> Path | None:
@@ -109,7 +94,7 @@ def archive_applied(today: date | None = None) -> list[dict]:
         row["folder"] = str(dest.relative_to(config.DATA_DIR))
         archived.append(row)
 
-    _append_archive(archive_csv(), read_archived(), archived)
+    _append_archive(store.archive_csv(), store.read_archived(), archived)
     _rewrite_tracker([r for r in rows if not is_applied(r)])
     return archived
 
@@ -153,7 +138,7 @@ def _sweep_late_arrivals() -> None:
         late = config.DATA_DIR / "applications" / out_dir_for(row).name
         if late.is_dir():
             shutil.rmtree(late, ignore_errors=True)
-    for row in read_archived():
+    for row in store.read_archived():
         late = config.DATA_DIR / "applications" / out_dir_for(row).name
         home = config.DATA_DIR / (row.get("folder") or "")
         if not late.is_dir() or not row.get("folder") or late == home:

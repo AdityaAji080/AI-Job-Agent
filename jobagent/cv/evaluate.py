@@ -30,6 +30,7 @@ import math
 import os
 import re
 import sys
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -99,13 +100,7 @@ def _cases_path() -> Path:
 # ---------------------------------------------------------------- the case set
 
 def _rows() -> list[dict]:
-    rows = list(store.read_jobs())
-    archive = config.DATA_DIR / "archive" / "applied.csv"
-    if archive.exists():
-        import csv
-        with open(archive, newline="", encoding="utf-8") as f:
-            rows += list(csv.DictReader(f))
-    return rows
+    return store.read_jobs() + store.read_archived()
 
 
 def load_cases() -> list[dict]:
@@ -201,7 +196,6 @@ def lead_of(cv: dict) -> dict:
 def leads_by_role(results: list[dict], name: str = REFERENCE) -> dict:
     """For one setup: per role type, how often each headline, leading project and leading
     main-role bullet was chosen."""
-    from collections import Counter
     out: dict[str, dict] = {}
     for r in results:
         s = r["setups"].get(name)
@@ -349,7 +343,7 @@ def summary_markdown(summary: dict, run_id: str) -> str:
     for name, e in summary.items():
         wtl = (f"{e['wins']} / {e['ties']} / {e['losses']}" if "wins" in e else "reference")
         uns = (f"{e['unsupported_claims']} ({e['unsupported_claims_current']})" if "wins" in e else "")
-        cost = f"${e['mean_cost_usd']:.3f}" if e["mean_cost_usd"] is not None else "n/a"
+        cost = f"${e['mean_cost_usd']:.3f}"
         ratio = f"{e['cost_vs_current']:.0%}" if "cost_vs_current" in e else ""
         p = f"{e['p_value']:.2f}" if "p_value" in e else ""
         lines.append(f"| {name} | {e['ok']}/{e['cases']} | {cost} | {ratio} | {wtl} | {p} | {uns} | {e['repairs']} |")
@@ -430,7 +424,7 @@ def main(argv: list[str] | None = None) -> int:
         for c in cases:
             print(f"  [{c.get('market') or '?'}] {c['company']}: {c['role']}")
         return 0
-    names = [n.strip() for n in args.configs.split(",") if n.strip()]
+    names = list(dict.fromkeys(n.strip() for n in args.configs.split(",") if n.strip()))
     unknown = [n for n in names if n not in CONFIGS]
     if unknown:
         print(f"Unknown setup(s): {', '.join(unknown)}. Choose from {', '.join(CONFIGS)}.", file=sys.stderr)

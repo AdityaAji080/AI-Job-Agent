@@ -9,7 +9,6 @@ import pytest
 from jobagent import agent, config, filters, store
 from jobagent.ats import Board, Posting
 from jobagent.harvest import harvest_board
-
 from tests.test_agent_tools import _board_pool, call, setup_run
 
 
@@ -198,7 +197,12 @@ def test_budget_is_split_between_judging_and_discovery(tmp_path, monkeypatch, ju
 
 def _fake_query(monkeypatch, subtype):
     """query() as the SDK runs it: a reply, an error result, then the CLI's exit 1."""
-    from claude_agent_sdk import AssistantMessage, ProcessError, ResultMessage, TextBlock
+    from claude_agent_sdk import (
+        AssistantMessage,
+        ProcessError,
+        ResultMessage,
+        TextBlock,
+    )
 
     async def fake(prompt, options):
         yield AssistantMessage(content=[TextBlock(text="Recorded 7 jobs.")], model="sonnet")

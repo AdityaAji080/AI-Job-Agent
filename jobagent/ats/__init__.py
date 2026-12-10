@@ -12,7 +12,16 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from . import ashby, greenhouse, lever, mycareersfuture, recruitee, smartrecruiters, workable, workday
+from . import (
+    ashby,
+    greenhouse,
+    lever,
+    mycareersfuture,
+    recruitee,
+    smartrecruiters,
+    workable,
+    workday,
+)
 from .base import Board, BoardError, Posting  # noqa: F401  (re-exported)
 
 ADAPTERS = {m.NAME: m for m in (greenhouse, lever, ashby, smartrecruiters, workable, recruitee, workday,
