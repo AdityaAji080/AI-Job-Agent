@@ -44,7 +44,8 @@ flowchart LR
   Workable, Recruitee and Workday all expose public JSON for their job boards. Reading
   those returns every open role at a company in one request, with first-party dates,
   locations, salaries and descriptions. No scraping, no rendering, no model calls.
-- **Singapore's national job portal covers the long tail.** Employers must advertise on
+- **Singapore's national job portal covers the long tail** (when Singapore is one of your
+  markets). Employers must advertise on
   MyCareersFuture for 14 days before applying for an Employment Pass, so a keyword search
   there reaches employers nobody would think to look for, early in each posting's life,
   with a running count of applicants. Its employers also feed board discovery. Applying
@@ -60,17 +61,19 @@ flowchart LR
   when the summary doesn't settle it. Every decision is written down, so nothing is judged
   twice.
 - **The registry learns.** A share of the budget (`DISCOVERY_RESERVE`, 30% by default)
-  is kept for a second, discovery-only session, India first, then Canada. It names
+  is kept for a second, discovery-only session, starting with the markets that have the
+  fewest registered boards. It names
   employers in each market, and `find_boards` checks each name against six job-board
   systems' APIs by trying likely slugs (web `site:` searches mostly return aggregators, so
   they're a fallback). A confirmed board is registered and harvested on the spot and on every
   later run, so one discovered company is worth every role it ever posts. Discovery doesn't
   use up the run's job slots, so it continues after they're full.
-- **No single source dominates.** Singapore comes first, then India and Canada as equals.
-  Each has a share of the run's slots (by default Singapore 60%, India and Canada 20% each:
-  4, 1 and 1 of 6). A market that hasn't filled its share after 15 of its candidates have
-  been judged (or that runs out) gives its slots to the others, Singapore first; the US is
-  capped. The rest wait in the pool.
+- **No single source dominates.** Your markets are worked in the order `MARKET_SHARES`
+  gives, markets with equal shares as equals, and each has a share of the run's slots
+  (`Singapore=0.6,India=0.2,Canada=0.2` gives 4, 1 and 1 of 6). A market that hasn't filled
+  its share after 15 of its candidates have been judged (or that runs out) gives its slots
+  to the others, the first market first; `SIDE_MARKETS` come last and are capped. The rest
+  wait in the pool.
 - **Many employers, few crowds.** A company is recorded at most once per run, and a company
   that had a job recorded in the last `COMPANY_COOLDOWN_DAYS` (default 14) days is held
   back (its roles come back later).
@@ -135,31 +138,46 @@ Personal files live in a **separate private repository**, so this one can be pub
    - Secret `ANTHROPIC_API_KEY`: your key from console.anthropic.com
    - Secret `DATA_REPO_TOKEN`: the token from step 2
    - Variable `DATA_REPO`: `your-username/job-agent-data`
+   - Variable `MARKET_SHARES`: the countries to search, in priority order, with each one's
+     share of a run's slots, e.g. `Germany=0.7,Netherlands=0.3`. Equal shares are worked
+     as equals. Country names are those in `COUNTRIES` in `jobagent/config.py` (about 55;
+     add one there with its main cities if yours is missing). Postings anywhere else are
+     dropped before the model sees them.
+   - Optional variable `SIDE_MARKETS`: countries judged last, from the pool only, with a
+     cap per run, e.g. `United States=1`, for a market whose listings would otherwise fill
+     the run.
+   - Optional variable `SEARCH_TERMS`: comma-separated keywords for sources too big to list
+     in full (Workday tenants, and Singapore's MyCareersFuture portal, which is searched only
+     when Singapore is a market). The defaults are for ML and software roles.
    - Optional variables `MAX_BUDGET_USD` (default 2.00), `MAX_NEW_JOBS` (default 6),
-     `MAX_US_JOBS` (default 1), `MAX_PER_COMPANY` (default 1), `COMPANY_COOLDOWN_DAYS`
+     `MAX_PER_COMPANY` (default 1), `COMPANY_COOLDOWN_DAYS`
      (default 14), `LARGE_EMPLOYER_POSTINGS` (default 150), `CROWDED_APPLICANTS` (default
      100), `MAX_CROWDED_PER_RUN` (default 2), `COVER_LETTERS` (default `when_required`;
-     or `when_asked`, `unless_declined`), `MARKET_SHARES` (default
-     `Singapore=0.6,India=0.2,Canada=0.2`), `MARKET_RELEASE_AFTER` (default 15: candidates
+     or `when_asked`, `unless_declined`), `MARKET_RELEASE_AFTER` (default 15: candidates
      judged in a market before its unfilled share goes to the others), `DISCOVERY_RESERVE`
-     (default 0.3: share of the budget kept for a second, India- and Canada-first discovery
-     session), `BOARD_RETIRE_AFTER` (default 300: a board is disabled after this many pool
+     (default 0.3: share of the budget kept for a second, discovery-only session that
+     starts with the markets with the fewest registered boards), `BOARD_RETIRE_AFTER` (default 300: a board is disabled after this many pool
      candidates with none recorded; 0 turns it off), `JOBAGENT_MODEL` (default `sonnet`; set to
      `opus` for the larger model)
      and `MAX_TAILOR` (default 40: CVs tailored per scheduled run)
 
-4. **Check the boards first.** Actions → Job search run → Run workflow → *harvest-only*.
+4. **Add starter boards**, locally: `python -m jobagent.seed --starter` (with
+   `JOBAGENT_HOME` and `MARKET_SHARES` set) reads the public boards in
+   `example/boards.csv` and adds those with openings in your markets now. Commit
+   `data/boards.csv` to the data repo. The agent finds more boards on every run.
+
+5. **Check the boards first.** Actions → Job search run → Run workflow → *harvest-only*.
    This reads every board and prints the pool without calling the model.
 
-5. **Check your CV renders**, locally: `python -m jobagent.cv baseline --out out/` (see
+6. **Check your CV renders**, locally: `python -m jobagent.cv baseline --out out/` (see
    [Running locally](#running-locally)). It builds your full CV from `cv_source.yaml` with
    no model calls, so layout problems show up before any money is spent.
 
-6. **Run it for real** with *full*, or wait for the schedule. Results are committed to
+7. **Run it for real** with *full*, or wait for the schedule. Results are committed to
    the data repo. Each run's summary appears on the Actions run page and in
    `data/runs.csv`; the CV tailoring job after it adds its own summary.
 
-7. **Optional: catch up on older jobs.** Actions → Tailor CVs → Run workflow with the URL
+8. **Optional: catch up on older jobs.** Actions → Tailor CVs → Run workflow with the URL
    box empty tailors every tracked job that has no CV yet, at batch prices.
 
 ### Running locally
@@ -170,6 +188,7 @@ git clone https://github.com/your-username/job-agent-data private
 python -m jobagent.harvest                         # check every registered board
 python -m jobagent.harvest https://jobs.lever.co/x # check one board
 python -m jobagent.seed URL --company "Name"       # add a board by hand
+python -m jobagent.seed --starter                  # starter boards with jobs in your markets
 python -m jobagent.discover "Sarvam AI" "Qure.ai"  # look for companies' boards
 ANTHROPIC_API_KEY=... python -m jobagent.agent     # full run
 python -m jobagent.cv baseline --out out/          # your full CV, no model calls

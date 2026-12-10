@@ -116,7 +116,8 @@ Interview them for `profile/criteria.md`, following `example/profile/criteria.md
 headings. Ask, one topic at a time:
 - **Roles:** the kinds of work they want, and work they don't.
 - **Markets:** which countries, in priority order, and their **work authorization** in
-  each (citizen, permanent resident, needs sponsorship, visa type).
+  each (citizen, permanent resident, needs sponsorship, visa type). Also any country to
+  look at only now and then (a *side market*, judged last and capped per run).
 - **Seniority:** anything that should rule a job out (a PhD requirement, a minimum of years).
 - **Hard skips:** internships, agencies, industries, anything else.
 - **Where to look:** domains, company types or sizes they like.
@@ -138,16 +139,27 @@ the data repo.
 Ask, and offer the defaults:
 - jobs recorded per run (`MAX_NEW_JOBS`, default 6) and the most they'll spend per run
   (`MAX_BUDGET_USD`, default 2.00);
-- market shares (`MARKET_SHARES`, e.g. `Singapore=0.6,India=0.2,Canada=0.2`), from the
-  markets in step 9;
+- **markets (required):** `MARKET_SHARES` from step 9, in priority order with each
+  country's share of a run's slots, e.g. `Germany=0.7,Netherlands=0.3` (equal shares are
+  worked as equals). Use the exact names in `COUNTRIES` in `jobagent/config.py`; if a
+  country is missing, stop and tell the person (it needs adding there, with its main
+  cities). Side markets go in `SIDE_MARKETS`, e.g. `United States=1`;
+- **search terms**, only if their field isn't ML or software engineering: `SEARCH_TERMS`,
+  a comma-separated list of job-title keywords (e.g. `data engineer,analytics engineer`);
 - cover letters: only when a posting requires one (default), also when invited, or always
   unless declined (`COVER_LETTERS`: `when_required`, `when_asked`, `unless_declined`);
 - what time of day the search should run, in their time zone.
 
-Set each answer that differs from the default with `gh variable set`. For the time, edit
-the `cron` line in the fork's `.github/workflows/run.yml` (UTC) and push.
+Set `MARKET_SHARES`, and each answer that differs from the default, with
+`gh variable set NAME --repo <user>/<fork> --body "..."`. For the time, edit the `cron`
+line in the fork's `.github/workflows/run.yml` (it is in UTC; the default is 01:17 UTC) and
+push.
 
-**Check:** `gh variable list --repo <user>/<fork>` matches the answers.
+For the local commands in Phase 4, export the same values in your shell:
+`export JOBAGENT_HOME=<data clone> MARKET_SHARES="..." SIDE_MARKETS="..."`.
+
+**Check:** `gh variable list --repo <user>/<fork>` matches the answers, and
+`python -c "from jobagent import config; print(config.check_markets() or 'ok')"` prints `ok`.
 
 ---
 
@@ -160,13 +172,23 @@ pip install -r requirements.txt && python -m pytest -q
 **Check:** all pass.
 
 ### 13. Boards
-A new data repo starts with no job boards. Seed some for each of their markets:
-`python -m jobagent.discover "Company A" "Company B" …` with 20–40 employers that fit
-step 9 (ask the person for favourites, and add your own), then
-`python -m jobagent.seed <posting or board URL> …` for any found another way. Run both
-with `JOBAGENT_HOME` set to the data clone, then commit and push `data/boards.csv`.
+A new data repo starts with no job boards. Add the starter boards that have openings in
+their markets right now (needs network access; takes a few minutes):
+```bash
+python -m jobagent.seed --starter
+```
+It prints how many boards each market got and names the thin ones. For a thin market (fewer
+than about 10), add employers that fit step 9: ask the person for favourites, add your own,
+and run `python -m jobagent.discover "Company A" "Company B" …`. It prints the boards it
+found as JSON; check each `sample` looks like that company (a generic slug can belong to
+someone else), then add the good ones with
+`python -m jobagent.seed <board_url> --company "Company A"`. A board or posting URL found
+any other way works with `seed` too.
+Commit and push `data/boards.csv` in the data repo.
 
-**Check:** `data/boards.csv` has boards in every priority market.
+**Check:** `data/boards.csv` exists and every market in `MARKET_SHARES` has boards. If a
+market has none after this, tell the person: its first runs will rely on the agent's own
+discovery and will be thin for a while.
 
 ### 14. Boards-only run (free)
 ```bash
@@ -215,19 +237,13 @@ the jobs and CVs appear, and the token's expiry date from step 4.
 
 ---
 
-## Known gaps (to fix before this is ready for others)
+## Known limits
 
-These still assume the original author; the steps above work around them where they can.
-
-- [ ] `jobagent/prompt.py`'s *Market order* section is written for one person
-      ("Singapore first… finishing an MSc in Singapore"). It should come from `criteria.md`
-      and `MARKET_SHARES`.
-- [ ] `DEFAULT_MARKET_SHARES` in `config.py`, and the market list the filters know, are
-      Singapore/India/Canada/US. Other countries need adding, or deriving from the criteria.
-- [ ] Discovery order in the prompt (India, then Canada, then Singapore) is fixed.
-- [ ] No starter board list: step 13 works around it. Shipping a public
-      `example/boards.csv` per market would give better first runs.
-- [ ] The schedule's time zone is fixed in the workflow (06:47 IST); step 11 edits it.
-- [ ] The CV template's fonts can't print some symbols (∞, ε, ∈, ×); step 7 keeps bullets
-      ASCII.
-- [ ] Test this file end to end: a fresh agent, a made-up profile, only the repo link.
+- **Engineering and research roles.** The title prefilter (`TITLE_INCLUDE`/`TITLE_EXCLUDE`
+  in `jobagent/config.py`) keeps individual-contributor engineering, data science and
+  research titles. For other fields it needs editing in the fork.
+- **Countries** come from `COUNTRIES` in `jobagent/config.py`. A missing one needs adding
+  there (step 11).
+- **Starter boards** come from one person's search (ML and software roles in Singapore,
+  India, Canada and the US), so other fields and countries start with fewer.
+- **CV fonts** can't print some symbols (∞, ε, ∈, ×); step 7 keeps bullets ASCII.
