@@ -108,7 +108,8 @@ jobagent/
   prompt.py       the run instructions (profile-specific text comes from your files)
   seed.py         add boards by hand, or from an existing tracker
   postings.py     saved posting text, and re-reading a posting from its job board
-  cv/             tailored CVs: model requests, batch runs, content rules, LaTeX template, PDF checks
+  cv/             tailored CVs: model requests, batch runs, content rules, LaTeX template, PDF checks,
+                  and evaluate.py (quality against cost across setups)
   tracker.py      sync with the optional Job tracker page (marks, email outcomes, snapshot)
 tracker/          the Job tracker page and the prompt for its scheduled sync task
 tests/            adapters, filters, dedup, the agent's tools, and CV tailoring (no network or API needed)
@@ -372,6 +373,17 @@ To set it up, ask Claude, in a session that can reach both repos:
 
 `python -m jobagent.tracker` holds the CSV side (stdlib only, tested in
 `tests/test_tracker.py`); jobs are keyed by the first 12 hex digits of the SHA-1 of their URL.
+
+## Measuring CV quality against cost
+
+`python -m jobagent.cv.evaluate` (or Actions → *Evaluate CV tailoring*) tailors a fixed set
+of your saved postings with several setups: the current pipeline, Sonnet drafting, no
+revise step, or both. A judge model then compares each setup's CV with the current one,
+blind and in both orders (a win needs both), and lists any claim the source doesn't
+support. The summary table gives cost per CV, cost relative to the current pipeline,
+wins, ties and losses, unsupported claims and repairs. The case set
+(`data/eval/cases.json`) only grows, so later runs compare like with like. It runs at
+standard prices, about $0.25–0.35 per CV plus judging, and stops before `max_usd`.
 
 ## The data files
 
