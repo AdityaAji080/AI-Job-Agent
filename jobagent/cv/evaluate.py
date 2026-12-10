@@ -8,7 +8,9 @@
                                        [--max-usd 15]
         tailor every case with every setup (standard prices, no cover letters), then have
         a judge model compare each setup's CV with the current one, blind and in both
-        orders. Writes data/eval/<run>/results.json and summary.md.
+        orders. `current-rerun` (the current pipeline again) is the null control. A case
+        starts only if all of it fits under --max-usd. Writes data/eval/<run>/results.json
+        and summary.md.
 
 Setups (`CONFIGS`): which model drafts, which reviews, and whether the revise step runs.
 The current pipeline is the reference. A cheaper setup is worth switching to when it wins
@@ -23,6 +25,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import sys
 from contextlib import contextmanager
@@ -47,6 +50,9 @@ class Setup:
 
 CONFIGS = {
     "current": Setup(llm.DRAFT_MODEL, llm.REVIEW_MODEL, True),
+    # The null control: the current pipeline again. Judged against itself it shows how
+    # often two equally good CVs come out as a "win" by chance.
+    "current-rerun": Setup(llm.DRAFT_MODEL, llm.REVIEW_MODEL, True),
     "sonnet-draft": Setup(SONNET, SONNET, True),
     "no-revise": Setup(llm.DRAFT_MODEL, llm.REVIEW_MODEL, False),
     "sonnet-no-revise": Setup(SONNET, SONNET, False),
@@ -54,7 +60,9 @@ CONFIGS = {
 REFERENCE = "current"
 JUDGE_MODEL = os.environ.get("EVAL_JUDGE_MODEL", OPUS)
 MIN_POSTING_CHARS = 800
-EST_USD_PER_CV = 0.35       # standard prices, used only to stop before the cap
+EST_USD_PER_CV = 0.35       # standard prices; measured ~$0.28 with research cached
+EST_USD_PER_JUDGEMENT = 0.15  # two judge calls (both orders)
+EST_USD_PER_RESEARCH = 0.10   # a company not researched in the last 45 days
 
 
 def _dir() -> Path:
@@ -139,10 +147,12 @@ def run_setup(client, source: dict, case: dict, name: str, out: Path, log=print)
     record = json.loads((out / "review.json").read_text(encoding="utf-8")) if (out / "review.json").exists() else {}
     steps = record.get("steps", [])
     usages = [u for s in steps if s["step"] != "research" for u in s["usage"]]
+    research = [u for s in steps if s["step"] == "research" for u in s["usage"]]
     cv = record.get("final") or {}
     return {
         "ok": result.ok, "error": result.error,
         "cost_usd": round(llm.cost(usages), 4),
+        "research_usd": round(llm.cost(research), 4),   # paid once per company, kept apart
         "seconds": round(sum(s.get("seconds", 0) for s in steps if s["step"] != "research"), 1),
         "first_pass_errors": record.get("first_pass_errors", 0),
         "repairs": sum(s["step"] == "repair" for s in steps),
@@ -214,32 +224,43 @@ def compare(client, source: dict, posting: dict, candidate: dict, reference: dic
 
 # ---------------------------------------------------------------- a run
 
+def sign_test(wins: int, losses: int) -> float:
+    """Two-sided p-value that wins and losses differ only by chance (ties left out)."""
+    n = wins + losses
+    if n == 0:
+        return 1.0
+    k = min(wins, losses)
+    return min(1.0, 2 * sum(math.comb(n, i) for i in range(k + 1)) / 2 ** n)
+
+
 def summarise(results: list[dict], names: list[str]) -> dict:
+    """Per setup, over the cases where every setup ran (so costs compare like with like).
+    Mean cost counts failed attempts too: they cost the same."""
+    complete = [r for r in results if all(n in r["setups"] for n in names)]
     out = {}
-    ref_cost = [r["setups"][REFERENCE]["cost_usd"] for r in results
-                if REFERENCE in r["setups"] and r["setups"][REFERENCE]["ok"]]
+    ref = [r["setups"][REFERENCE]["cost_usd"] for r in complete]
     for name in names:
-        rows = [r for r in results if name in r["setups"]]
-        if not rows:
+        s = [r["setups"][name] for r in complete]
+        if not s:
             continue
-        s = [r["setups"][name] for r in rows]
         ok = [x for x in s if x["ok"]]
         entry = {
             "cases": len(s), "ok": len(ok),
-            "mean_cost_usd": round(sum(x["cost_usd"] for x in ok) / len(ok), 4) if ok else None,
-            "mean_seconds": round(sum(x["seconds"] for x in ok) / len(ok), 1) if ok else None,
+            "mean_cost_usd": round(sum(x["cost_usd"] for x in s) / len(s), 4),
+            "mean_seconds": round(sum(x["seconds"] for x in s) / len(s), 1),
             "first_pass_errors": sum(x["first_pass_errors"] for x in s),
             "repairs": sum(x["repairs"] for x in s),
         }
-        if ref_cost and entry["mean_cost_usd"] is not None:
-            entry["cost_vs_current"] = round(entry["mean_cost_usd"] / (sum(ref_cost) / len(ref_cost)), 3)
+        if ref and sum(ref):
+            entry["cost_vs_current"] = round(sum(x["cost_usd"] for x in s) / sum(ref), 3)
         if name != REFERENCE:
-            judged = [r["judged"][name] for r in rows if name in r.get("judged", {})]
+            judged = [r["judged"][name] for r in complete if name in r.get("judged", {})]
+            wins = sum(j["outcome"] == "candidate" for j in judged)
+            losses = sum(j["outcome"] == "reference" for j in judged)
             entry.update({
-                "judged": len(judged),
-                "wins": sum(j["outcome"] == "candidate" for j in judged),
+                "judged": len(judged), "wins": wins, "losses": losses,
                 "ties": sum(j["outcome"] == "tie" for j in judged),
-                "losses": sum(j["outcome"] == "reference" for j in judged),
+                "p_value": round(sign_test(wins, losses), 3),
                 "unsupported_claims": round(sum(j["unsupported_candidate"] for j in judged), 1),
                 "unsupported_claims_current": round(sum(j["unsupported_reference"] for j in judged), 1),
             })
@@ -251,15 +272,19 @@ def summary_markdown(summary: dict, run_id: str) -> str:
     lines = [f"## CV tailoring evaluation {run_id}", "",
              f"Judge: {JUDGE_MODEL}, blind, both orders (a win needs both). Costs exclude "
              "company research.", "",
-             "| Setup | OK | Cost per CV | vs current | Wins / ties / losses vs current | "
+             "| Setup | OK | Cost per CV | vs current | Wins / ties / losses vs current | p (sign test) | "
              "Unsupported claims (vs current's) | Repairs |",
-             "| --- | --- | --- | --- | --- | --- | --- |"]
+             "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for name, e in summary.items():
         wtl = (f"{e['wins']} / {e['ties']} / {e['losses']}" if "wins" in e else "reference")
         uns = (f"{e['unsupported_claims']} ({e['unsupported_claims_current']})" if "wins" in e else "")
         cost = f"${e['mean_cost_usd']:.3f}" if e["mean_cost_usd"] is not None else "n/a"
         ratio = f"{e['cost_vs_current']:.0%}" if "cost_vs_current" in e else ""
-        lines.append(f"| {name} | {e['ok']}/{e['cases']} | {cost} | {ratio} | {wtl} | {uns} | {e['repairs']} |")
+        p = f"{e['p_value']:.2f}" if "p_value" in e else ""
+        lines.append(f"| {name} | {e['ok']}/{e['cases']} | {cost} | {ratio} | {wtl} | {p} | {uns} | {e['repairs']} |")
+    lines += ["", "Read a setup against the current-rerun row: that is how often the current pipeline "
+                  "\"wins\" or \"loses\" against itself. A p-value under 0.05 means its wins and "
+                  "losses differ by more than chance."]
     return "\n".join(lines) + "\n"
 
 
@@ -273,16 +298,19 @@ def run(client, source: dict, names: list[str], n_cases: int, max_usd: float, lo
     root = _dir() / run_id
     root.mkdir(parents=True, exist_ok=True)
     spent, results = 0.0, []
+    per_case = (len(names) * EST_USD_PER_CV + (len(names) - 1) * EST_USD_PER_JUDGEMENT
+                + EST_USD_PER_RESEARCH)
     for i, case in enumerate(cases, 1):
+        # Only start a case that can finish: every setup and its judging, inside the cap.
+        if spent + per_case > max_usd:
+            log(f"stopping before case {i}: it could pass the ${max_usd:.2f} cap (spent ${spent:.2f})")
+            break
         log(f"[{i}/{len(cases)}] {case['company']}: {case['role']}")
         row = {"case": case, "setups": {}, "judged": {}}
         for name in names:
-            if spent + EST_USD_PER_CV > max_usd:
-                log(f"  stopping: the next CV could pass the ${max_usd:.2f} cap (spent ${spent:.2f})")
-                break
             log(f"  {name}")
             r = run_setup(client, source, case, name, root / case["id"] / name, log)
-            spent += r["cost_usd"]
+            spent += r["cost_usd"] + r.get("research_usd", 0)
             row["setups"][name] = r
         ref = row["setups"].get(REFERENCE)
         for name, r in row["setups"].items():
@@ -297,8 +325,6 @@ def run(client, source: dict, names: list[str], n_cases: int, max_usd: float, lo
             row["judged"][name] = j
         results.append(row)
         _write(root, run_id, results, names, spent)
-        if spent + EST_USD_PER_CV > max_usd:
-            break
     log(f"\nSpent about ${spent:.2f}. Results in {root}")
     return root
 
@@ -321,9 +347,9 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("pick")
     p.add_argument("--n", type=int, default=20)
     r = sub.add_parser("run")
-    r.add_argument("--configs", default="current,sonnet-draft,no-revise")
+    r.add_argument("--configs", default="current,current-rerun,sonnet-draft,no-revise")
     r.add_argument("--cases", type=int, default=20)
-    r.add_argument("--max-usd", type=float, default=15.0)
+    r.add_argument("--max-usd", type=float, default=25.0)
     args = ap.parse_args(argv)
     if args.cmd == "pick":
         cases = pick(args.n)

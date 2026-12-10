@@ -377,13 +377,18 @@ To set it up, ask Claude, in a session that can reach both repos:
 ## Measuring CV quality against cost
 
 `python -m jobagent.cv.evaluate` (or Actions → *Evaluate CV tailoring*) tailors a fixed set
-of your saved postings with several setups: the current pipeline, Sonnet drafting, no
-revise step, or both. A judge model then compares each setup's CV with the current one,
-blind and in both orders (a win needs both), and lists any claim the source doesn't
-support. The summary table gives cost per CV, cost relative to the current pipeline,
-wins, ties and losses, unsupported claims and repairs. The case set
-(`data/eval/cases.json`) only grows, so later runs compare like with like. It runs at
-standard prices, about $0.25–0.35 per CV plus judging, and stops before `max_usd`.
+of your saved postings with several setups: the current pipeline, the current pipeline again
+(`current-rerun`, the null control), Sonnet drafting, and no review-and-revise step. A judge
+model then compares each setup's CV with the current one, blind and in both orders (a win
+needs both), and lists any claim the source doesn't support. The summary table gives cost
+per CV (failed attempts included), cost relative to the current pipeline over the same
+postings, wins, ties and losses with a sign-test p-value, unsupported claims and repairs.
+Read each setup against `current-rerun`: that is how often the pipeline beats itself by
+chance. The case set (`data/eval/cases.json`) only grows, so later runs compare like with
+like. It runs at standard prices: about $0.30 per CV and $0.15 per comparison, so 20
+postings with the default setups cost about $25. A posting is started only if it can
+finish under `max_usd`. An Opus judge may favour Opus drafts; set `EVAL_JUDGE_MODEL` to
+judge with another model.
 
 ## The data files
 

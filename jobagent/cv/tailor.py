@@ -149,9 +149,12 @@ def tailor(client, source: dict, posting: dict, log=print, force_letter: bool = 
         record["draft"] = cv
         record["cover_letter"] = {"decision": decision, "forced": force_letter}
 
-        # 3. Review, and revise unless it's ready.
-        log("  reviewing")
-        review = llm.reply_json(step("critique", llm.critique_request(source, posting, cv, notes))[-1])
+        # 3. Review, and revise unless it's ready. (The evaluation's no-revise setups skip
+        # both: the review only feeds the revision.)
+        review = {}
+        if revise:
+            log("  reviewing")
+            review = llm.reply_json(step("critique", llm.critique_request(source, posting, cv, notes))[-1])
         record["review"] = review
         if revise and (review.get("verdict") != "ready" or review.get("grounding")):
             log(f"  revising ({len(review.get('grounding') or [])} grounding, "
