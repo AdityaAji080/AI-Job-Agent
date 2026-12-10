@@ -28,15 +28,24 @@ def add_jobs(n, market="Singapore", text_len=1000):
     return jobs
 
 
-def test_pick_spreads_markets_and_only_grows(data):
-    add_jobs(4, "Singapore")
-    add_jobs(2, "India")
+def test_role_types():
+    assert evaluate.role_type("Forward Deployed Engineer") == "Customer-facing / FDE"
+    assert evaluate.role_type("Machine Learning Engineer II") == "AI / ML"
+    assert evaluate.role_type("Site Reliability Engineer") == "Reliability / infrastructure"
+    assert evaluate.role_type("Senior Backend Engineer") == "Software / other"
+
+
+def test_pick_spreads_role_types_and_only_grows(data):
+    add_jobs(4, "Singapore")                         # "ML Engineer": AI / ML
+    store.append_jobs([{"company": "Be", "role": "Backend Engineer", "url": "https://jobs.lever.co/be/1",
+                        "market": "India", "location": "India", "why": "fits"}])
+    postings.save(url="https://jobs.lever.co/be/1", company="Be", role="Backend Engineer", text="x" * 900)
     add_jobs(1, "Canada", text_len=100)              # too short to be a case
     first = evaluate.pick(3)
-    assert [c["market"] for c in first] == ["Singapore", "India", "Singapore"]
+    assert [c["role_type"] for c in first] == ["AI / ML", "Software / other", "AI / ML"]
     again = evaluate.pick(5)
     assert again[:3] == first and len(again) == 5    # existing cases stay, in order
-    assert len(evaluate.pick(50)) == 6               # all usable postings
+    assert len(evaluate.pick(50)) == 5               # all usable postings
 
 
 class JudgingClient:
@@ -90,10 +99,15 @@ def test_run_tailors_each_setup_judges_against_current_and_summarises(data, monk
     # no-revise skipped the revise step; current revised (the review said "revise")
     case = res["cases"][0]
     assert case["setups"]["current"]["revised"] and not case["setups"]["no-revise"]["revised"]
+    # no-revise skips the review as well as the revision
+    reviews = [r for r in client.requests if r["output_config"]["format"]["schema"] is llm.REVIEW_SCHEMA]
+    assert len(reviews) == 2    # one per case, from current only
     assert s["no-revise"]["mean_cost_usd"] < s["current"]["mean_cost_usd"]
     # nothing written to the real applications folder
     assert not (data / "applications").exists()
-    assert "| no-revise |" in (root / "summary.md").read_text()
+    md = (root / "summary.md").read_text()
+    assert "| no-revise |" in md and "What the current pipeline put first" in md
+    assert res["leads_by_role"]["AI / ML"]["cases"] == 2
 
 
 def test_models_are_restored_after_a_setup(data):
@@ -111,4 +125,22 @@ def test_budget_cap_stops_the_run(data, monkeypatch):
                         {"ok": False, "error": "x", "cost_usd": 0.5, "seconds": 1, "first_pass_errors": 0,
                          "repairs": 0, "revised": False, "cv": {}})
     evaluate.run(None, SOURCE, ["no-revise"], n_cases=3, max_usd=1.0, log=lambda m: None)
-    assert len(calls) == 2      # 0.5 + 0.35 estimate fits once more, then stops
+    assert len(calls) == 2      # one whole case (2 setups) fits; the next can't finish under $1
+
+
+def test_sign_test_and_paired_summary():
+    assert evaluate.sign_test(0, 0) == 1.0
+    assert evaluate.sign_test(10, 0) < 0.01 and evaluate.sign_test(5, 5) == 1.0
+    ok = {"ok": True, "cost_usd": 0.3, "seconds": 1, "first_pass_errors": 0, "repairs": 0}
+    bad = {**ok, "ok": False, "cost_usd": 0.1}
+    tie = {"outcome": "tie", "unsupported_candidate": 0, "unsupported_reference": 0}
+    results = [
+        {"setups": {"current": ok, "no-revise": bad}, "judged": {}},
+        {"setups": {"current": ok, "no-revise": ok}, "judged": {"no-revise": tie}},
+        {"setups": {"current": ok}, "judged": {}},          # incomplete: left out
+    ]
+    s = evaluate.summarise(results, ["current", "no-revise"])
+    assert s["current"]["cases"] == 2 and s["no-revise"]["ok"] == 1
+    assert s["no-revise"]["mean_cost_usd"] == 0.2          # failed attempts count
+    assert s["no-revise"]["cost_vs_current"] == round(0.4 / 0.6, 3)
+    assert s["no-revise"]["ties"] == 1 and s["no-revise"]["p_value"] == 1.0
