@@ -1,0 +1,76 @@
+name: Evaluate CV tailoring
+
+# Run by hand: Actions -> Evaluate CV tailoring -> Run workflow.
+# Tailors the same saved postings with several setups (models, revise step on or off),
+# has a judge model compare each setup's CV with the current pipeline's, blind and in
+# both orders, and records cost. Standard API prices: about $0.25-0.35 per CV plus judging,
+# and the run stops before it could pass "max_usd". Results are committed to the private
+# data repository under data/eval/; the summary table is on this run's page.
+
+on:
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: "Saved postings to use (the case set grows to this size and is reused)"
+        default: "20"
+      configs:
+        description: "Setups besides current: sonnet-draft, no-revise, sonnet-no-revise"
+        default: "sonnet-draft,no-revise"
+      max_usd:
+        description: "Stop before spending more than this (USD)"
+        default: "15"
+
+# Shares the other workflows' group, so they never push to the data repo at the same time.
+concurrency:
+  group: job-agent
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      JOBAGENT_HOME: private
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ vars.DATA_REPO }}
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: private
+
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12", cache: pip }
+
+      - name: Install LaTeX
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends
+             texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended
+
+      - run: pip install -r requirements.txt
+
+      - name: Evaluate
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Passed through the environment, never pasted into the script.
+          CASES: ${{ inputs.cases }}
+          CONFIGS: ${{ inputs.configs }}
+          MAX_USD: ${{ inputs.max_usd }}
+        run: |
+          python -m jobagent.cv.evaluate pick --n "$CASES"
+          python -m jobagent.cv.evaluate run --cases "$CASES" --configs "current,$CONFIGS" --max-usd "$MAX_USD"
+
+      - name: Save to the data repository
+        if: always()
+        working-directory: private
+        run: |
+          git config user.name "job-agent"
+          git config user.email "job-agent@users.noreply.github.com"
+          git pull --rebase --autostash
+          git add data/eval data/companies
+          if git diff --cached --quiet; then
+            echo "Nothing new to save."
+          else
+            git commit -m "CV tailoring evaluation $(date -u +%Y-%m-%d)"
+            git push
+          fi
