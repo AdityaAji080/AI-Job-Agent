@@ -604,6 +604,10 @@ async def main() -> int:
               "Set JOBAGENT_HOME to your private folder.", file=sys.stderr)
         return 2
     problem = config.check_markets()
+    if not problem and not args.dry_run and not (os.environ.get("ANTHROPIC_API_KEY")
+                                                 or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")):
+        problem = ("ANTHROPIC_API_KEY is not set. In GitHub Actions it comes from the repository "
+                   "secret of that name; locally, export it first (or use --dry-run).")
     if problem:
         print(problem, file=sys.stderr)
         return 2

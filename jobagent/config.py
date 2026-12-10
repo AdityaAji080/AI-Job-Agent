@@ -160,13 +160,12 @@ TITLE_INCLUDE = re.compile(
 )
 TITLE_EXCLUDE = re.compile(
     r"\bintern\b|internship|\bco-?op\b|apprentice|working student|"
-    r"\bsales\b|account (executive|manager)|business development|recruit|talent|"
-    r"marketing|\blegal\b|counsel|paralegal|finance|accountant|accounting|payroll|"
-    r"\bhr\b|people (partner|operations)|"
+    r"\bsales\b|account (executive|manager)|business development|recruit|"
+    r"counsel|paralegal|accountant|"
+    r"people (partner|operations)|"
     r"data analyst|business analyst|business intelligence|\bbi (developer|engineer|analyst)\b|"
-    r"reporting analyst|dashboard|"
+    r"reporting analyst|"
     r"customer (success|support)|support specialist|"
-    r"(business|sales|revenue|people|marketing|warehouse|terminal|fleet|store) operations|"
     r"operations (manager|associate|analyst|specialist|coordinator)|"
     r"(product|program|project|office|facilities) manager|"
     # Clear people-management and leadership titles. A bare "Manager" is left for the
@@ -185,6 +184,15 @@ TITLE_EXCLUDE = re.compile(
     r"(graphic|visual|ux|ui|product) designer",
     re.I,
 )
+# Department words: they rule a title out only when it names no engineering role, so
+# "Finance Manager" goes but "Backend Engineer, Payments & Finance" stays.
+TITLE_EXCLUDE_UNLESS_ENGINEERING = re.compile(
+    r"marketing|\blegal\b|finance|accounting|payroll|\bhr\b|talent|dashboard|"
+    r"(business|sales|revenue|people|marketing|warehouse|terminal|fleet|store) operations",
+    re.I,
+)
+ENGINEERING_ROLE = re.compile(
+    r"engineer\b|developer|programmer|scientist|\bswe\b|\bsde\b|\bmle\b|architect", re.I)
 
 # --- Countries ----------------------------------------------------------------
 # Every country a posting can be placed in. MARKET_SHARES and SIDE_MARKETS use these names.
@@ -220,11 +228,15 @@ COUNTRIES: list[tuple[str, re.Pattern]] = [
         r"texas|utah|vermont|virginia|wisconsin|wyoming",
         re.I)),
     ("United Kingdom", re.compile(r"\buk\b|united kingdom|england|scotland|wales|london|cambridge, uk|"
-                                  r"oxford|edinburgh|glasgow|manchester|birmingham|bristol|leeds", re.I)),
+                                  r"oxford|edinburgh|glasgow|manchester|birmingham|bristol|leeds|belfast|cardiff|"
+                                  r"reading, uk|nottingham|sheffield|liverpool|newcastle|\bbath\b", re.I)),
     ("Ireland", re.compile(r"ireland|dublin|cork\b|galway", re.I)),
-    ("Germany", re.compile(r"germany|deutschland|berlin|munich|m[uü]nchen|hamburg|frankfurt|cologne|k[oö]ln|stuttgart|d[uü]sseldorf", re.I)),
+    ("Germany", re.compile(r"germany|deutschland|berlin|munich|m[uü]nchen|hamburg|frankfurt|cologne|k[oö]ln|stuttgart|d[uü]sseldorf|"
+                           r"leipzig|nuremberg|n[uü]rnberg|hannover|hanover|dresden|bremen|karlsruhe|heidelberg|"
+                           r"\bbonn\b|\bessen\b|dortmund|mannheim|aachen|darmstadt", re.I)),
     ("France", re.compile(r"france|paris|lyon|toulouse|marseille|nantes|grenoble", re.I)),
-    ("Netherlands", re.compile(r"netherlands|amsterdam|rotterdam|utrecht|eindhoven|the hague|den haag|delft", re.I)),
+    ("Netherlands", re.compile(r"netherlands|amsterdam|rotterdam|utrecht|eindhoven|the hague|den haag|delft|haarlem|"
+                               r"groningen|leiden|nijmegen|arnhem|\btilburg|breda", re.I)),
     ("Belgium", re.compile(r"belgium|brussels|antwerp|ghent", re.I)),
     ("Switzerland", re.compile(r"switzerland|z[uü]rich|geneva|lausanne|basel|\bbern\b", re.I)),
     ("Austria", re.compile(r"austria|vienna|wien|graz", re.I)),
@@ -288,8 +300,24 @@ ISO_CODES = {
     "Mexico": "mx", "Argentina": "ar", "Colombia": "co", "Chile": "cl", "Peru": "pe",
     "Pakistan": "pk", "Bangladesh": "bd", "Sri Lanka": "lk",
 }
-# Regions that name no country: a posting only there is outside every market.
-OTHER_REGIONS = re.compile(r"\bemea\b|\beurope\b|\blatam\b|\bapac\b|\bmena\b", re.I)
+# Regions that name no single country. A posting there is kept (as Remote or Unknown) when
+# the region includes one of the person's markets, and dropped otherwise.
+_EUROPE = ["United Kingdom", "Ireland", "Germany", "France", "Netherlands", "Belgium", "Switzerland",
+           "Austria", "Poland", "Spain", "Portugal", "Italy", "Sweden", "Denmark", "Norway", "Finland",
+           "Czechia", "Romania", "Hungary", "Ukraine", "Serbia", "Greece"]
+_MENA = ["Turkey", "Israel", "United Arab Emirates", "Saudi Arabia", "Qatar", "Egypt"]
+REGIONS: list[tuple[re.Pattern, list[str]]] = [
+    (re.compile(r"\beurope\b|\beu\b|\beea\b|european union", re.I), _EUROPE),
+    (re.compile(r"\bemea\b", re.I), _EUROPE + _MENA + ["Nigeria", "Kenya", "South Africa"]),
+    (re.compile(r"\bmena\b|middle east", re.I), _MENA),
+    (re.compile(r"\bapac\b|asia[- ]pacific|\basia\b|south[- ]east asia|\bsea\b(?= region)", re.I),
+     ["Singapore", "India", "Japan", "South Korea", "China", "Hong Kong", "Taiwan", "Philippines",
+      "Vietnam", "Indonesia", "Malaysia", "Thailand", "Australia", "New Zealand", "Pakistan",
+      "Bangladesh", "Sri Lanka"]),
+    (re.compile(r"\blatam\b|latin america|south america", re.I),
+     ["Brazil", "Mexico", "Argentina", "Colombia", "Chile", "Peru"]),
+    (re.compile(r"north america", re.I), ["United States", "Canada", "Mexico"]),
+]
 # "Austin, TX". Checked after every country above, because several state codes are also
 # country codes ("Berlin, DE", "Tel Aviv, IL", "Jakarta, ID"): see filters.market_of.
 US_STATE_CODE = re.compile(

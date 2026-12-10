@@ -181,6 +181,7 @@ def test_budget_is_split_between_judging_and_discovery(tmp_path, monkeypatch, ju
     monkeypatch.setattr(agent, "harvest", no_harvest)
     monkeypatch.setattr("sys.argv", ["agent"])
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
     calls = _fake_sessions(monkeypatch, [judging_cost, 0.8])
     assert asyncio.run(agent.main()) == 0
     assert calls[0][1] == pytest.approx(2.1)

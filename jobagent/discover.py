@@ -57,8 +57,11 @@ async def _probe_one(client: httpx.AsyncClient, sem: asyncio.Semaphore, name: st
     async with sem:
         try:
             resp = await client.get(url_t.format(s=slug), timeout=12.0)
-        except httpx.HTTPError:
-            return None
+        except httpx.HTTPError as exc:
+            return {"company_queried": name, "error": f"{system}: {type(exc).__name__}"}
+    if resp.status_code in (403, 407, 429) or resp.status_code >= 500:
+        # Blocked, rate-limited or down: not the same as "no such board".
+        return {"company_queried": name, "error": f"{system}: HTTP {resp.status_code}"}
     if resp.status_code != 200:
         return None
     try:
@@ -102,8 +105,12 @@ async def probe(names: list[str], client: httpx.AsyncClient | None = None,
             await client.aclose()
 
     found: dict[str, list[dict]] = {}
+    errors: dict[str, set[str]] = {}
     for hit in filter(None, results):
-        found.setdefault(hit["company_queried"], []).append(hit)
+        if "error" in hit:
+            errors.setdefault(hit["company_queried"], set()).add(hit["error"])
+        else:
+            found.setdefault(hit["company_queried"], []).append(hit)
     for hits in found.values():  # a slug and its hyphenated twin can point at the same board
         seen, unique = set(), []
         for h in sorted(hits, key=lambda h: -h["postings"]):
@@ -112,11 +119,17 @@ async def probe(names: list[str], client: httpx.AsyncClient | None = None,
                 seen.add(key)
                 unique.append(h)
         hits[:] = unique
-    return {
+    missing = [n for n in names if n not in found and n not in already]
+    out = {
         "found": found,
         "already_registered": already,
-        "not_found": [n for n in names if n not in found and n not in already],
+        "not_found": [n for n in missing if n not in errors],
     }
+    # Names where some systems couldn't be reached: "not found" would be a guess.
+    unreachable = {n: sorted(errors[n])[:4] for n in missing if n in errors}
+    if unreachable:
+        out["unreachable"] = unreachable
+    return out
 
 
 if __name__ == "__main__":
