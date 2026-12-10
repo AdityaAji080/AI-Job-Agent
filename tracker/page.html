@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Job tracker</title>
+<meta name="claude:search" content="A personal job application tracker that lists open job postings found by a job-search agent, with the role, company, market, fit notes and links to the posting and a tailored CV. The person works through the list and marks each job applied or skipped; the marks are synced back to a CSV tracker in a Git repository, and a Responses tab lists employer replies such as interviews, assessments and rejections. It looks like a control-room panel: a big readout of today's progress beside a stack of thin job strips.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a work tool, calm and quick; the list is the point.
+   IDEA: a dispatcher's control panel: one readout, a stack of job strips to clear.
+   PICTURE: the big "today" readout and the strip stack itself.
+   COLOUR and TYPE: steel panel, black, white, alarm red accent; Inter Tight 600 + Inter.
+   LAYOUT: readout column 38% beside the strip stack; stacks under 860px. */
+:root{color-scheme:light dark;--bg:light-dark(#d5dbe0,#16191c);--panel:light-dark(#fff,#20252a);--ink:light-dark(#0c0f12,#eef1f3);--mute:light-dark(#4f5a64,#9aa6b1);--line:light-dark(#b9c2ca,#323a42);--red:#e8251a;--ok:light-dark(#0d6b3d,#5fd39a);--chip:light-dark(#eef1f3,#2a3138)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.big{font-family:"Inter Tight",Inter,sans-serif;font-weight:600}
+a{color:inherit}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.wrap{max-width:1240px;margin:0 auto;padding:clamp(16px,3vw,36px) max(4vw,14px);display:grid;grid-template-columns:minmax(0,38fr) minmax(0,62fr);gap:clamp(16px,2.5vw,32px);align-items:start}
+@media(max-width:860px){.wrap{grid-template-columns:minmax(0,1fr)}}
+.side{position:sticky;top:16px;display:grid;gap:14px}
+@media(max-width:860px){.side{position:static}}
+.read{background:#0c0f12;color:#eef1f3;border-radius:14px;padding:22px 22px 18px}
+.read h1{margin:0 0 2px;font-size:15px;font-weight:600;color:#9aa6b1;font-family:Inter,sans-serif}
+.big{font-size:clamp(56px,9vw,96px);line-height:1;letter-spacing:-.02em;margin:8px 0 2px}
+.big small{font-size:.32em;color:#9aa6b1;font-weight:500;letter-spacing:0;margin-left:6px}
+.bar{display:flex;gap:4px;margin:14px 0 6px}.bar i{flex:1;height:10px;border-radius:3px;background:#323a42}.bar i.on{background:var(--red)}
+.read p{margin:6px 0 0;color:#c6ced5;font-size:14px}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:16px}
+.stats div{border-top:1px solid #323a42;padding-top:8px}.stats b{display:block;font:600 24px "Inter Tight",sans-serif}.stats span{font-size:13px;color:#9aa6b1}
+.box{background:var(--panel);border-radius:14px;padding:16px 18px;font-size:14px;color:var(--mute)}
+.box b{color:var(--ink)}
+.sync{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px}
+.btn{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel);cursor:pointer;font-weight:600;font-size:15px;display:inline-flex;align-items:center;gap:6px;text-decoration:none}
+.btn.pri{background:var(--red);border-color:var(--red);color:#fff}
+.btn:disabled{opacity:.5;cursor:default}
+</style>
+<main class="wrap">
+<aside class="side">
+  <section class="read" aria-live="polite">
+    <h1>Applied today</h1>
+    <div class="big" id="today">0<small>of 6</small></div>
+    <div class="bar" id="bar"></div>
+    <p id="todayNote">Loading the tracker…</p>
+    <div class="stats">
+      <div><b id="nTodo">–</b><span>to apply</span></div>
+      <div><b id="nYes">–</b><span>applied</span></div>
+      <div><b id="nNo">–</b><span>skipped</span></div>
+    </div>
+  </section>
+  <section class="box">
+    <div id="syncInfo">Waiting for data…</div>
+    <div class="sync">
+      <button class="btn pri" id="syncBtn" type="button" disabled>Sync with GitHub</button>
+      <span id="pend"></span>
+    </div>
+    <div id="syncMsg" style="margin-top:8px"></div>
+  </section>
+</aside>
+<style>
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.tabs{display:flex;background:var(--panel);border-radius:10px;padding:3px}
+.tabs button{min-height:40px;padding:0 14px;border:0;background:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:14px;color:var(--mute)}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.tools input,.tools select{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:0 12px;font-size:16px}
+.tools input{flex:1 1 180px}
+.list{display:grid;gap:8px}
+.job{background:var(--panel);border-radius:12px;padding:14px 16px;border-left:4px solid transparent;display:grid;gap:6px}
+.job.yes{border-left-color:var(--ok)}.job.no{border-left-color:var(--line);opacity:.78}
+.top{display:flex;gap:10px;justify-content:space-between;align-items:baseline;flex-wrap:wrap}
+.co{font:600 18px/1.25 "Inter Tight",sans-serif}
+.co span{font-weight:500;color:var(--mute)}
+.meta{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--mute)}
+.meta .mk{background:var(--chip);color:var(--ink);border-radius:6px;padding:0 7px;font-weight:600}
+.meta .new{color:var(--red);font-weight:600}
+.why{font-size:14.5px;margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
+.why.open{display:block}
+.acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px}
+.acts .btn{min-height:40px;font-size:14px;padding:0 12px}
+.acts .sp{flex:1}
+.btn.yes{background:var(--ok);border-color:var(--ok);color:var(--panel)}
+.tag{font-size:12.5px;font-weight:600;border-radius:6px;padding:2px 8px;white-space:nowrap}
+.tag.p{background:var(--red);color:#fff}.tag.d{background:var(--chip)}
+.tag.rejected{background:var(--chip);color:var(--mute)}.tag.assessment,.tag.interview{background:#f5c400;color:#111}.tag.offer{background:var(--ok);color:var(--panel)}
+.job.out-rejected{border-left-color:var(--line)}.job.out-interview,.job.out-assessment{border-left-color:#f5c400}.job.out-offer{border-left-color:var(--ok)}
+.empty{background:var(--panel);border-radius:12px;padding:28px;text-align:center;color:var(--mute)}
+.note{font-size:13px;color:var(--mute)}
+</style>
+<section aria-label="Jobs">
+  <div class="tools">
+    <div class="tabs" role="group" aria-label="Show">
+      <button type="button" data-t="todo" aria-pressed="true">To apply</button>
+      <button type="button" data-t="yes" aria-pressed="false">Applied</button>
+      <button type="button" data-t="no" aria-pressed="false">Skipped</button>
+      <button type="button" data-t="resp" aria-pressed="false">Responses</button>
+    </div>
+    <select id="mkt" aria-label="Market"><option value="">All markets</option></select>
+    <select id="sort" aria-label="Sort">
+      <option value="added">Newest added</option>
+      <option value="posted">Newest posting</option>
+      <option value="market">Market, then newest</option>
+      <option value="company">Company A–Z</option>
+    </select>
+    <input id="q" type="search" placeholder="Search company, role, notes" aria-label="Search">
+  </div>
+  <div class="list" id="list"><div class="empty">Loading jobs…</div></div>
+  <p class="note">Marks save here at once and reach <code>jobs.csv</code> at the next sync. The next search run archives them, as before.</p>
+</section>
+</main>
+<script>
+{
+let REPO = "", GOAL = 6; const MKTORDER = ["Singapore","India","Canada","United States"];
+let jobs = [], marks = {}, outs = [], meta = null, snapAt = null, tab = "todo", db = null, busy = new Set();
+const rank = m => { const i = MKTORDER.indexOf(m); return i<0?99:i; };
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const safe = u => /^https:\/\//.test(u || "") ? esc(u) : "";
+const pad = n => String(n).padStart(2,"0");
+const localDay = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const today = localDay(new Date());
+const ago = s => { if(!s) return ""; const [y,m,d] = s.split("-").map(Number); if(!y) return ""; const n = Math.round((new Date(today+"T00:00") - new Date(y,m-1,d))/864e5); return n<=0?"today":n===1?"1 day ago":n+" days ago"; };
+const when = iso => { if(!iso) return "never"; const d = new Date(iso); return isNaN(d) ? iso : d.toLocaleString([], {day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"}); };
+
+const gh = (kind, p) => p && REPO ? `https://github.com/${REPO}/${kind}/main/data/${p.split("/").map(encodeURIComponent).join("/")}` : "";
+const dir = p => p && p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
+function state(j){ const m = marks[j.id]; const want = m ? (m.applied||"") : j.applied; return { eff: want==="yes"?"yes":want==="no"?"no":"", pending: !!m && (m.applied||"") !== j.applied }; }
+
+function render(){
+  const mk = $("mkt").value, q = $("q").value.trim().toLowerCase(), so = $("sort").value;
+  const c = {todo:0,yes:0,no:0}; let pend = 0;
+  for(const j of jobs){ const s = state(j); c[s.eff||"todo"]++; if(s.pending) pend++; }
+  const done = Object.values(marks).filter(m => m.applied==="yes" && m.at && localDay(new Date(m.at))===today).length;
+  $("today").innerHTML = `${done}<small>of ${GOAL}</small>`;
+  $("bar").innerHTML = Array.from({length:GOAL},(_,i)=>`<i class="${i<done?"on":""}"></i>`).join("");
+  $("todayNote").textContent = done>=GOAL ? "Goal met for today." : `${GOAL-done} more to reach today's goal.`;
+  $("nTodo").textContent = c.todo; $("nYes").textContent = c.yes; $("nNo").textContent = c.no;
+  $("pend").textContent = pend ? `${pend} mark${pend>1?"s":""} waiting to sync` : "Everything is synced";
+  c.resp = outs.length;
+  for(const b of document.querySelectorAll(".tabs button")) b.textContent = {todo:"To apply",yes:"Applied",no:"Skipped",resp:"Responses"}[b.dataset.t] + ` (${c[b.dataset.t]})`;
+  if(tab==="resp"){ renderResp(q); return; }
+  let rows = jobs.filter(j => (state(j).eff||"todo")===tab && (!mk||j.market===mk) && (!q || [j.company,j.role,j.why,j.location].join(" ").toLowerCase().includes(q)));
+  const by = {added:(a,b)=>b.date_added.localeCompare(a.date_added)||b.posted.localeCompare(a.posted),
+    posted:(a,b)=>(b.posted||"").localeCompare(a.posted||""),
+    market:(a,b)=>rank(a.market)-rank(b.market)||b.date_added.localeCompare(a.date_added),
+    company:(a,b)=>a.company.localeCompare(b.company)};
+  rows.sort(by[so]);
+  if(!rows.length){ $("list").innerHTML = `<div class="empty">${jobs.length?"Nothing here with these filters.":"No jobs yet: they arrive at the next sync."}</div>`; return; }
+  $("list").innerHTML = rows.map(j => {
+    const s = state(j), b = busy.has(j.id), fresh = j.date_added===today;
+    const tag = s.pending ? `<span class="tag p">waiting to sync</span>` : s.eff ? `<span class="tag d">in jobs.csv</span>` : "";
+    const acts = s.eff
+      ? `<button class="btn" data-a="undo" data-id="${esc(j.id)}" ${b?"disabled":""}>Undo</button>`
+      : `<button class="btn" data-a="no" data-id="${esc(j.id)}" ${b?"disabled":""}>Skip</button><button class="btn yes" data-a="yes" data-id="${esc(j.id)}" ${b?"disabled":""}>Applied</button>`;
+    return `<article class="job ${s.eff}">
+      <div class="top"><div class="co">${esc(j.company)} <span>· ${esc(j.role)}</span></div>${tag}</div>
+      <div class="meta"><span class="mk">${esc(j.market||"Unknown")}</span><span>${esc(j.location)}</span>${j.exp?`<span>${esc(j.exp)}</span>`:""}${j.pay?`<span>${esc(j.pay)}</span>`:""}${j.posted?`<span>posted ${esc(ago(j.posted))}</span>`:""}<span class="${fresh?"new":""}">added ${esc(ago(j.date_added))}</span>${j.deadline?`<span>${esc(j.deadline)}</span>`:""}</div>
+      <p class="why" title="Show all">${esc(j.why)}</p>
+      <div class="acts">
+        ${safe(j.url)?`<a class="btn" href="${safe(j.url)}" target="_blank" rel="noopener">Posting ↗</a>`:""}
+        ${j.cv?`<a class="btn" href="${esc(gh("blob",j.cv))}" target="_blank" rel="noopener">CV ↗</a>`:`<span class="note">CV not ready yet</span>`}
+        ${j.letter?`<a class="btn" href="${esc(gh("blob",j.letter))}" target="_blank" rel="noopener">Letter ↗</a>`:""}
+        ${dir(j.cv)?`<a class="btn" href="${esc(gh("tree",dir(j.cv)))}" target="_blank" rel="noopener">Folder ↗</a>`:""}
+        <span class="sp"></span>${acts}
+      </div></article>`;
+  }).join("");
+}
+
+const LABEL = {rejected:"Rejected", assessment:"Assessment", interview:"Interview", offer:"Offer"};
+function renderResp(q){
+  const rows = outs.filter(o => !q || [o.company,o.role,o.subject].join(" ").toLowerCase().includes(q)).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  if(!rows.length){ $("list").innerHTML = `<div class="empty">${outs.length?"Nothing matches this search.":"No replies found yet. Each sync checks Gmail for interviews, assessments, offers and rejections."}</div>`; return; }
+  $("list").innerHTML = rows.map(o => `<article class="job out-${esc(o.status)}">
+    <div class="top"><div class="co">${esc(o.company)} <span>· ${esc(o.role)}</span></div><span class="tag ${esc(o.status)}">${esc(LABEL[o.status]||o.status)}</span></div>
+    <div class="meta"><span>reply ${esc(ago(String(o.date||"").slice(0,10)))}</span>${o.applied_on?`<span>applied ${esc(ago(o.applied_on))}</span>`:""}</div>
+    <p class="why open">${esc(o.subject)}</p>
+    <div class="acts">${safe(o.mail)?`<a class="btn" href="${safe(o.mail)}" target="_blank" rel="noopener">Open email ↗</a>`:""}</div></article>`).join("");
+}
+
+function fillMarkets(){
+  const cur = $("mkt").value, ms = [...new Set(jobs.map(j=>j.market||"Unknown"))].sort((a,b)=>rank(a)-rank(b));
+  $("mkt").innerHTML = `<option value="">All markets</option>` + ms.map(m=>`<option ${m===cur?"selected":""}>${esc(m)}</option>`).join("");
+}
+
+function syncInfo(){
+  const parts = [];
+  parts.push(snapAt ? `Jobs as of <b>${esc(when(snapAt))}</b>` : "No jobs synced yet");
+  if(meta) parts.push(`last sync ${esc(when(meta.at))}${meta.pushed!=null?`, ${Number(meta.pushed)||0} mark${meta.pushed==1?"":"s"} pushed`:""}`);
+  $("syncInfo").innerHTML = parts.join(" · ") + `.` + (meta && meta.schedule ? `<br>${esc(meta.schedule)}` : "");
+}
+
+async function mark(id, val){
+  if(!db || busy.has(id)) return;
+  const j = jobs.find(x=>x.id===id); if(!j) return;
+  busy.add(id); render();
+  try{
+    const ref = db.collection("marks").doc(id);
+    if(val==="" && !j.applied) await ref.delete();
+    else await ref.set({id, applied:val, at:new Date().toISOString(), company:j.company, role:j.role});
+  }catch(e){ $("syncMsg").textContent = "Could not save that mark: " + (e && e.message || e); }
+  busy.delete(id); render();
+}
+
+document.querySelector(".tabs").addEventListener("click", e => { const b = e.target.closest("button"); if(!b) return; tab = b.dataset.t; for(const x of document.querySelectorAll(".tabs button")) x.setAttribute("aria-pressed", x===b); render(); });
+for(const id of ["mkt","sort"]) $(id).addEventListener("change", render);
+$("q").addEventListener("input", render);
+$("list").addEventListener("click", e => {
+  const w = e.target.closest(".why"); if(w){ w.classList.toggle("open"); return; }
+  const b = e.target.closest("button[data-a]"); if(!b) return;
+  mark(b.dataset.id, b.dataset.a==="undo" ? "" : b.dataset.a);
+});
+try{ const s = JSON.parse(localStorage.getItem("jt-view")||"{}"); if(s.sort) $("sort").value = s.sort; }catch(e){}
+$("sort").addEventListener("change", () => { try{ localStorage.setItem("jt-view", JSON.stringify({sort:$("sort").value})); }catch(e){} });
+
+(async () => {
+  const timer = setTimeout(() => { if(!jobs.length) $("list").innerHTML = `<div class="empty">Still waiting for the tracker. Check that you are signed in to Claude.</div>`; }, 10000);
+  db = await claude.use("db");
+  if(!db){ clearTimeout(timer); $("list").innerHTML = `<div class="empty">The tracker's data isn't available in this view. Open the page on claude.ai while signed in.</div>`; return; }
+  db.collection("snapshots").orderBy("synced_at","desc").limit(1).onSnapshot(s => {
+    clearTimeout(timer);
+    const d = s.docs[0] && s.docs[0].data();
+    jobs = d && Array.isArray(d.jobs) ? d.jobs : []; snapAt = d ? (d.commit_at || d.synced_at) : null;
+    REPO = d && /^[\w.-]+\/[\w.-]+$/.test(d.repo || "") ? d.repo : ""; GOAL = d && d.daily_goal > 0 ? Math.min(20, Math.round(d.daily_goal)) : 6;
+    fillMarkets(); syncInfo(); render();
+  }, e => { clearTimeout(timer); $("list").innerHTML = `<div class="empty">Couldn't load jobs: ${esc(e && e.message || e)}</div>`; });
+  db.collection("marks").onSnapshot(s => { const m = {}; for(const d of s.docs){ const x = d.data(); m[d.id] = x; } marks = m; render(); }, () => {});
+  db.collection("outcomes").onSnapshot(s => { outs = s.docs.map(d => d.data()); render(); }, () => {});
+  let wired = false;
+  db.doc("meta/sync").onSnapshot(s => { meta = s.exists ? s.data() : null; syncInfo(); if(!wired && meta && /^trig_\w+$/.test(meta.trigger_id || "")){ wired = true; wire(meta.trigger_id); } }, () => {});
+  $("syncMsg").textContent = "To sync sooner, ask Claude to sync the job tracker.";
+})();
+
+async function wire(triggerId){
+  const mcp = await claude.use("mcp");
+  if(mcp){
+    $("syncBtn").disabled = false; $("syncMsg").textContent = "";
+    $("syncBtn").addEventListener("click", async () => {
+      $("syncBtn").disabled = true; $("syncMsg").textContent = "Starting a sync…";
+      try{ await mcp.callTool("Claude Code Remote","fire_trigger",{trigger_id:triggerId}); $("syncMsg").textContent = "Sync started. It takes a few minutes; this page updates by itself."; }
+      catch(e){ $("syncMsg").textContent = "Couldn't start the sync: " + (e && (e.code||e.message) || e) + ". You can ask Claude to sync the job tracker."; }
+      setTimeout(() => { $("syncBtn").disabled = false; }, 60000);
+    });
+  } else {
+    $("syncBtn").title = "Not available in this view";
+  }
+}
+}
+</script>
+</body>
+</html>

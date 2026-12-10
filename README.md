@@ -106,6 +106,8 @@ jobagent/
   seed.py         add boards by hand, or from an existing tracker
   postings.py     saved posting text, and re-reading a posting from its job board
   cv/             tailored CVs: model requests, batch runs, content rules, LaTeX template, PDF checks
+  tracker.py      sync with the optional Job tracker page (marks, email outcomes, snapshot)
+tracker/          the Job tracker page and the prompt for its scheduled sync task
 tests/            adapters, filters, dedup, the agent's tools, and CV tailoring (no network or API needed)
 example/profile/  sample CV source, criteria and fit keywords
 ```
@@ -316,11 +318,44 @@ tracker), even mid-batch, and cancels a running batch that holds nothing else, s
 apply without waiting for the CV and nothing more is spent on it. To archive straight
 away without a search: `python -m jobagent.archive`.
 
+Rather not edit the CSV? The [Tracker page](#tracker-page-optional) does the same from a
+browser.
+
+## Tracker page (optional)
+
+A page in Claude (an artifact) that lists the open jobs in `jobs.csv` with the posting, the
+tailored CV and the fit notes, so you can work through them without pulling the data repo:
+
+- **Applied** / **Skip** on each job; a scheduled Claude task writes them into the
+  `applied` column and pushes, and the next search run archives them as usual.
+- **CV**, **Letter** and **Folder** buttons open the files on GitHub (you need to be signed
+  in to see the private repo), so a CV downloads without a pull.
+- **Responses**: the sync task also reads Gmail, if the Gmail connector is connected, for
+  replies about jobs you applied to and records rejections, assessments, interview
+  invites and offers in the `status` column (in `jobs.csv` or `archive/applied.csv`). It
+  only reads mail; it never replies, labels or moves anything.
+- An "applied today" counter (`TRACKER_DAILY_GOAL`, default 6) and a **Sync** button that
+  starts the task at once.
+
+It needs a Claude plan with artifacts and scheduled tasks; the search and the CVs don't.
+To set it up, ask Claude, in a session that can reach both repos:
+
+1. Publish `tracker/page.html` as an artifact and declare its capabilities:
+   `db` with owner-only writes on `snapshots`, `marks`, `outcomes` and `meta`, plus `user`,
+   and `mcp` with the Claude Code Remote connector's `fire_trigger` tool (for the button).
+2. Create a scheduled task from `tracker/SYNC_TASK.md`, with your repos and the artifact's
+   slug filled in.
+3. Write `meta/sync` with `{"trigger_id": "<the task's id>", "schedule": "<when it runs>"}`,
+   then run the task once.
+
+`python -m jobagent.tracker` holds the CSV side (stdlib only, tested in
+`tests/test_tracker.py`); jobs are keyed by the first 12 hex digits of the SHA-1 of their URL.
+
 ## The data files
 
 | File | What it holds |
 | --- | --- |
-| `jobs.csv` | The tracker. `status` and `applied` are yours to edit. The agent only appends rows; CV tailoring fills in each row's `cv` and `cover_letter` columns. A job is tailored while its `status` is `new` and `applied` is blank. |
+| `jobs.csv` | The tracker. `status` and `applied` are yours to edit (the tracker page's sync writes employer replies into `status`: `rejected`, `assessment`, `interview`, `offer`). The agent only appends rows; CV tailoring fills in each row's `cv` and `cover_letter` columns. A job is tailored while its `status` is `new` and `applied` is blank. |
 | `seen.csv` | Every posting judged, with the decision and the reason. Delete a row to have it judged again. |
 | `boards.csv` | The registry. Set `enabled` to `no` to stop reading a board. A board that fails three runs in a row disables itself, and so does one that has fed `BOARD_RETIRE_AFTER` candidates without a job recorded. |
 | `runs.csv` | One line per run: boards read, pool size, recorded, skipped, cost. |
