@@ -19,6 +19,7 @@ _PATTERNS = dict(config.COUNTRIES)
 # The person's markets first, in priority order, then every other country.
 _OURS = [m for m in MARKET_ORDER if m in _PATTERNS]
 _REST = [m for m in config.COUNTRY_NAMES if m not in config.MARKET_TIERS]
+_BY_CODE = {code: name for name, code in config.ISO_CODES.items()}
 
 
 def _ours(country: str) -> str:
@@ -58,11 +59,14 @@ def market_of(location: str, remote: bool | None = None) -> str:
     for name in _REST:
         if _PATTERNS[name].search(loc):
             return _ours(name)
-    if config.OTHER_REGIONS.search(loc):
+    bare = _BY_CODE.get(loc.strip().lower())  # "DE", "NL"
+    if bare:
+        return _ours(bare)
+    is_remote = bool(remote or config.REMOTE.search(loc))
+    regions = [countries for rx, countries in config.REGIONS if rx.search(loc)]
+    if regions and not any(m in config.MARKET_TIERS for countries in regions for m in countries):
         return "Other"
-    if remote or config.REMOTE.search(loc):
-        return "Remote (unspecified)"
-    return "Unknown"
+    return "Remote (unspecified)" if is_remote or regions else "Unknown"
 
 
 def market_rank(market: str) -> int:
@@ -71,7 +75,10 @@ def market_rank(market: str) -> int:
 
 
 def title_ok(title: str) -> bool:
-    return bool(config.TITLE_INCLUDE.search(title or "")) and not config.TITLE_EXCLUDE.search(title or "")
+    t = title or ""
+    if not config.TITLE_INCLUDE.search(t) or config.TITLE_EXCLUDE.search(t):
+        return False
+    return not config.TITLE_EXCLUDE_UNLESS_ENGINEERING.search(t) or bool(config.ENGINEERING_ROLE.search(t))
 
 
 _YEARS = re.compile(

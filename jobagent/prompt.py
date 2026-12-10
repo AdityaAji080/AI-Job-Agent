@@ -25,7 +25,8 @@ Before you started, a harvester read every job board in the registry directly fr
 boards' own APIs{mcf_intro}.
 It then removed obvious non-matches: postings outside this person's markets, titles that are
 plainly not individual-contributor engineering or research (sales, recruiting, analysts,
-interns, engineering managers, directors), postings that are stale by the criteria's rule
+interns, engineering managers, directors, and roles in finance, marketing, HR or operations
+that name no engineering role), postings that are stale by the criteria's rule
 (posted over 90 days ago on the employer's own board with no current or future start,
 intake or deadline named), and anything already tracked or already judged on an earlier
 run. What is left is the candidate pool. Pool listings come straight from the
@@ -47,8 +48,8 @@ is your job to decide.
 
 ### Many employers, few crowds
 
-This person wants roles where fewer people apply, at many different employers, not the
-same famous names every day. Two rules in `add_jobs` push the run that way:
+The aim is roles where fewer people apply, at many different employers, not the same
+famous names every day. Two rules in `add_jobs` push the run that way:
 
 - A company that had a job recorded in the last {cooldown_days} days is held back: its
   candidates are left out of the pool and `add_jobs` refuses it. They come back later.
@@ -59,7 +60,7 @@ same famous names every day. Two rules in `add_jobs` push the run that way:
 
 A candidate whose employer already had a job recorded on an earlier run (outside the
 hold-back) carries `employer_recorded_before` with that date, and is listed after
-candidates from employers never recorded. This person has usually applied there already.
+candidates from employers never recorded. They have often applied there already.
 Record a returning employer only when the role clearly fits better than what new employers
 offer; otherwise leave it undecided for a later run rather than skipping it.
 
@@ -78,11 +79,11 @@ Postings up to {fresh_days} days old (marked `fresh`) come first, best keyword m
 the profile (`matches_profile`) first among them. Then postings up to {old_days} days old,
 alternating between the best matches and the freshest. Older postings come last.
 
-Freshness matters because this person applies within a day of a job being recorded, and
-early applicants are screened first. Slots are few, so when a fresh posting and an older
+Freshness matters because jobs are meant to be applied to within a day of being recorded,
+and early applicants are screened first. Slots are few, so when a fresh posting and an older
 one fit about equally well, record the fresh one. An older posting is still worth
-recording when it fits clearly better. A generic role (a plain "AI Engineer" or "Software
-Engineer" with no special keywords) is as recordable as a specialised one when it fits the
+recording when it fits clearly better. A generic role (a plain "Software Engineer" with
+no special keywords) is as recordable as a specialised one when it fits the
 role shape; keywords only help decide what to look at first.
 
 For each candidate, decide: record it, or skip it for a reason on the skip list.
@@ -131,8 +132,7 @@ right company, straight away, even when the run limit or a market's share is alr
 reached; its candidates simply wait for the next run. A confirmed board left unregistered
 is lost discovery work.
 
-`site:` searches against job-board domains (`site:jobs.ashbyhq.com Bengaluru "machine
-learning"`) and `site:myworkdayjobs.com` for Workday, which `find_boards` cannot probe,
+`site:` searches against job-board domains (`site:jobs.ashbyhq.com <city> "<role>"`) and `site:myworkdayjobs.com` for Workday, which `find_boards` cannot probe,
 are worth a few tries per market, but they often return only aggregators. Whenever any
 page you read links to a posting or board on a supported system, pass that URL to
 `register_board`.
@@ -143,8 +143,8 @@ there widens later runs. A market where no name produced a board is worth report
 the summary.
 
 **C. Open search for employers on other systems.** Some employers use systems the harvester
-can't read, such as Darwinbox, Keka, Zoho Recruit, iCIMS, Taleo, SuccessFactors or their
-own careers sites. In some markets many employers are in this group, so give C real
+can't read, such as iCIMS, Taleo, SuccessFactors, Personio, Teamtailor, Darwinbox or other
+regional systems, or their own careers sites. In some markets many employers are in this group, so give C real
 effort where a market's pool is thin.
 Use WebSearch and WebFetch to find their roles. Call `is_known` on a URL before working on
 it to avoid redoing tracked or judged postings.
@@ -152,8 +152,8 @@ it to avoid redoing tracked or judged postings.
 These listings did not come through the harvester, so verify them:
 
 - Open the employer's own page before recording. Applicant tracking systems are the
-  employer's own page. Aggregators (Indeed, Naukri, Glassdoor, LinkedIn, Levels.fyi, job
-  listicles) are fine for discovering that a role exists. Never take salary, experience
+  employer's own page. Aggregators (Indeed, LinkedIn, Glassdoor, national job sites, Levels.fyi,
+  job listicles) are fine for discovering that a role exists. Never take salary, experience
   requirements, posting dates or open/closed status from one.
 - Confirm the page you fetched names the company and role you were looking for.
 - If the employer's page won't open but an aggregator listing you did open shows the
@@ -187,7 +187,7 @@ individual listings.
 `why` is one sentence that ties the role to something specific in their background, not a
 restatement of the title. "Kafka event pipelines for payments, the same work as the
 settlement service at their last job" is useful. "Good match for an ML engineer" is not. Name any real uncertainty in a clause:
-a publication record the role expects, unconfirmed details. Don't restate the experience
+a requirement the background doesn't show, unconfirmed details. Don't restate the experience
 requirement; it has its own column.
 
 Never ask questions. Nobody is reading this run and there will be no reply. If something is
@@ -309,6 +309,8 @@ def system_prompt(*, today: str, resume: str, criteria: str) -> str:
     aims = [f"three `find_boards` calls for {targets[0]}"] if targets else []
     if len(targets) > 1:
         aims.append(f"two each for {_and(targets[1:])}" if len(targets) > 2 else f"two for {targets[1]}")
+    # criteria.md uses "##" headings; nest them under "What they're looking for".
+    criteria = "\n".join("#" + line if line.startswith("## ") else line for line in criteria.splitlines())
     return SYSTEM_PROMPT.format(
         today=today, resume=resume, criteria=criteria,
         max_new=config.MAX_NEW_JOBS, max_company=config.MAX_PER_COMPANY,

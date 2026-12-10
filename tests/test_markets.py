@@ -44,7 +44,7 @@ def test_another_person_gets_their_own_markets_and_prompt():
         "Berlin, Germany": "Germany", "Amsterdam": "Netherlands", "Munich / London": "Germany",
         "London, UK": "Other", "Singapore": "Other", "Bengaluru, India": "Other",
         "Austin, TX": "Other", "Remote": "Remote (unspecified)", "Hybrid": "Unknown",
-        "Berlin, DE": "Germany", "EMEA": "Other"}
+        "Berlin, DE": "Germany", "EMEA": "Remote (unspecified)"}
     text = got["prompt"]
     assert "**Germany first.**" in text and "**Then Netherlands.**" in text
     assert "{" not in text
@@ -110,3 +110,42 @@ def test_starter_boards_keep_only_those_with_jobs_in_the_markets(tmp_path, monke
     assert seed.starter(starter) == 0
     text = (tmp_path / "boards.csv").read_text()
     assert "sgco" in text and "berlinco" not in text and "gone" not in text
+
+
+def test_a_run_without_an_api_key_stops_before_spending(tmp_path, monkeypatch, capsys):
+    import asyncio
+    from jobagent import agent
+    for attr, rel in [("CRITERIA_PATH", "criteria.md"), ("CV_SOURCE_PATH", "cv.yaml")]:
+        (tmp_path / rel).write_text("x")
+        monkeypatch.setattr(config, attr, tmp_path / rel)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    monkeypatch.setattr("sys.argv", ["agent"])
+    assert asyncio.run(agent.main()) == 2
+    assert "ANTHROPIC_API_KEY is not set" in capsys.readouterr().err
+
+
+def test_department_words_only_drop_titles_without_an_engineering_role():
+    from jobagent.filters import title_ok
+    assert title_ok("Backend Engineer, Payments & Finance")
+    assert title_ok("Software Engineer, Marketing Platform")
+    assert title_ok("Fleet Operations Software Engineer")
+    assert not title_ok("Finance Manager") and not title_ok("Marketing Operations Specialist")
+    assert not title_ok("Talent Acquisition Partner") and not title_ok("Engineering Manager, Payments")
+
+
+def test_regions_are_kept_only_when_they_include_a_market():
+    got = run_as(GERMANY, """
+        import json
+        from jobagent import filters
+        print(json.dumps({l: filters.market_of(l) for l in
+                          ["Remote - Europe", "EMEA", "Europe", "APAC", "Remote - LATAM", "DE", "Leipzig"]}))
+    """)
+    assert got == {"Remote - Europe": "Remote (unspecified)", "EMEA": "Remote (unspecified)",
+                   "Europe": "Remote (unspecified)", "APAC": "Other", "Remote - LATAM": "Other",
+                   "DE": "Germany", "Leipzig": "Germany"}
+
+
+def test_criteria_headings_nest_under_the_prompt_section():
+    text = prompt.system_prompt(today="2026-12-10", resume="r", criteria="## The shape of the role\nX")
+    assert "### The shape of the role" in text and "\n## The shape of the role" not in text

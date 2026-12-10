@@ -38,10 +38,11 @@ def starter(path: Path = STARTER) -> int:
     print(f"Reading {len(boards)} starter boards (a few minutes)...", flush=True)
     results = asyncio.run(harvest(boards, set()))
     wanted = [m for m in config.MARKET_TIERS if m not in ("Remote (unspecified)", "Unknown")]
-    added, per_market, failed = [], Counter(), 0
+    added, per_market, failed, why = [], Counter(), 0, Counter()
     for r in results:
         if not r.ok:
             failed += 1
+            why[(r.error or "unknown error")[:80]] += 1
             continue
         markets = Counter(c.market for c in r.candidates if c.market in wanted)
         if markets:
@@ -50,6 +51,12 @@ def starter(path: Path = STARTER) -> int:
             per_market.update(markets.keys())
     reg.save()
     print(f"Added {len(added)} of {len(results)} starter boards; {failed} couldn't be read.")
+    if why:
+        print("Most common read errors: " + "; ".join(f"{e} ({n})" for e, n in why.most_common(3)))
+    if results and failed == len(results):
+        print("No board could be read: check this machine's network access to the job-board APIs "
+              "(boards.greenhouse.io, api.lever.co, api.ashbyhq.com, ...).", file=sys.stderr)
+        return 1
     print("Boards per market: " + (", ".join(f"{m} {per_market[m]}" for m in wanted) or "none"))
     for a in added:
         print("  +", a)
