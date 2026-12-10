@@ -28,16 +28,20 @@ def _ours(country: str) -> str:
 
 
 _STATE_AFTER = re.compile(r"\s*,\s*([a-z]{2})\b", re.I)
+_PROVINCES = {"on", "bc", "ab", "qc", "ns", "mb", "sk", "nb", "nl", "pe"}
 _STATES = set(config.US_STATE_CODE.pattern.split("(", 1)[1].split(")", 1)[0].split("|"))
 
 
 def _names_place_in(country: str, loc: str) -> bool:
     """True if the location names a place in this country. "Dublin, CA" and "Manchester, NH"
     name places in the US, not Ireland or England: a US state code right after the name
-    counts against it, unless it is the country's own code ("Bengaluru, IN", "Berlin, DE")."""
+    counts against it, unless it is the country's own code ("Bengaluru, IN", "Berlin, DE").
+    A Canadian province code does the same ("London, ON")."""
     for m in _PATTERNS[country].finditer(loc):
         after = _STATE_AFTER.match(loc, m.end())
         code = after.group(1).lower() if after else ""
+        if code in _PROVINCES and country != "Canada":   # "London, ON" is in Canada
+            continue
         if (country == "United States" or code not in _STATES
                 or config.ISO_CODES.get(country) == code):
             return True

@@ -229,8 +229,10 @@ COUNTRIES: list[tuple[str, re.Pattern]] = [
         re.I)),
     ("United Kingdom", re.compile(r"\buk\b|united kingdom|england|scotland|wales|london|cambridge, uk|"
                                   r"oxford|edinburgh|glasgow|manchester|birmingham|bristol|leeds|belfast|cardiff|"
-                                  r"reading, uk|nottingham|sheffield|liverpool|newcastle|\bbath\b", re.I)),
-    ("Ireland", re.compile(r"ireland|dublin|cork\b|galway", re.I)),
+                                  r"northern ireland|\bderry\b|londonderry|"
+                                  r"reading, uk|nottingham|sheffield|liverpool|newcastle(?!,? ?(nsw|australia))|"
+                                  r"\bbath\b", re.I)),
+    ("Ireland", re.compile(r"(?<!northern )ireland|dublin|cork\b|galway|limerick|waterford", re.I)),
     ("Germany", re.compile(r"germany|deutschland|berlin|munich|m[uü]nchen|hamburg|frankfurt|cologne|k[oö]ln|stuttgart|d[uü]sseldorf|"
                            r"leipzig|nuremberg|n[uü]rnberg|hannover|hanover|dresden|bremen|karlsruhe|heidelberg|"
                            r"\bbonn\b|\bessen\b|dortmund|mannheim|aachen|darmstadt", re.I)),
