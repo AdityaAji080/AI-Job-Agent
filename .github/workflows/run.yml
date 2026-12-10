@@ -36,6 +36,10 @@ jobs:
     timeout-minutes: 60
     env:
       JOBAGENT_HOME: private
+      # Where to search: required. See the README's Setup section.
+      MARKET_SHARES: ${{ vars.MARKET_SHARES }}
+      SIDE_MARKETS: ${{ vars.SIDE_MARKETS }}
+      SEARCH_TERMS: ${{ vars.SEARCH_TERMS }}
     steps:
       - uses: actions/checkout@v5
 
@@ -62,13 +66,11 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           MAX_BUDGET_USD: ${{ vars.MAX_BUDGET_USD || '2.00' }}
           MAX_NEW_JOBS: ${{ vars.MAX_NEW_JOBS || '6' }}
-          MAX_US_JOBS: ${{ vars.MAX_US_JOBS || '1' }}
           MAX_PER_COMPANY: ${{ vars.MAX_PER_COMPANY || '1' }}
           COMPANY_COOLDOWN_DAYS: ${{ vars.COMPANY_COOLDOWN_DAYS || '14' }}
           LARGE_EMPLOYER_POSTINGS: ${{ vars.LARGE_EMPLOYER_POSTINGS || '150' }}
           CROWDED_APPLICANTS: ${{ vars.CROWDED_APPLICANTS || '100' }}
           MAX_CROWDED_PER_RUN: ${{ vars.MAX_CROWDED_PER_RUN || '2' }}
-          MARKET_SHARES: ${{ vars.MARKET_SHARES || '' }}
           MARKET_RELEASE_AFTER: ${{ vars.MARKET_RELEASE_AFTER || '15' }}
           DISCOVERY_RESERVE: ${{ vars.DISCOVERY_RESERVE || '0.3' }}
           BOARD_RETIRE_AFTER: ${{ vars.BOARD_RETIRE_AFTER || '300' }}

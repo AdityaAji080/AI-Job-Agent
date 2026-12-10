@@ -2,6 +2,8 @@
 import asyncio
 import json
 
+import pytest
+
 from jobagent import agent, config, store
 from jobagent.ats import Board, Posting
 from jobagent.harvest import BoardResult, to_candidate
@@ -59,14 +61,14 @@ def test_candidates_record_skip_and_limit(tmp_path, monkeypatch):
 def test_us_cap_and_experience_default(tmp_path, monkeypatch):
     run, tools = setup_run(tmp_path, monkeypatch, n=1)
     monkeypatch.setattr(config, "MAX_NEW_JOBS", 10)
-    monkeypatch.setattr(config, "MAX_US_JOBS", 2)
+    monkeypatch.setattr(config, "SIDE_MARKETS", {"United States": 2})
     india_id = next(iter(run.pool))
     us_jobs = [{"company": f"US{i}", "role": "ML Engineer", "location": "Seattle, WA",
                 "url": f"https://us.com/{i}", "why": "fits"} for i in range(3)]
     res = call(tools, "add_jobs", {"jobs": us_jobs + [{"candidate_id": india_id, "why": "fits"}]})
     assert res["added"] == 3  # two US plus the India one; the third US job is refused
     assert [r["reason"] for r in res["rejected"]] == ["United States cap (2) reached for this run"]
-    assert res["remaining_us_slots"] == 0
+    assert res["remaining_side_market_slots"] == {"United States": 0}
     india = next(j for j in store.read_jobs() if j["market"] == "India")
     assert india["experience"] == "2+ yrs"  # filled from the posting's own wording
 
@@ -110,7 +112,7 @@ def _pool(run, board, specs):
 def test_market_slots_follow_the_shares(monkeypatch):
     assert config.market_slots(5) == {"Singapore": 3, "India": 1, "Canada": 1}
     assert config._parse_shares("Singapore=0.5, India=0.5, bad, Canada=x") == {"Singapore": 0.5, "India": 0.5}
-    assert config._parse_shares("") == config.DEFAULT_MARKET_SHARES
+    assert config._parse_shares("") == {}
 
 
 def test_singapore_takes_its_share_then_spare_slots_flow_over(tmp_path, monkeypatch):
@@ -210,12 +212,13 @@ def test_mcf_listing_urls_are_recognised():
 
 
 def test_system_prompt_formats_with_freshness_settings():
-    from jobagent.prompt import SYSTEM_PROMPT
-    text = SYSTEM_PROMPT.format(today="2026-10-22", resume="r", criteria="c", max_us=1, max_new=5,
-                                max_company=2, fresh_days=config.FRESH_DAYS, old_days=config.OLD_DAYS,
-                                sg_slots=3, shares="Singapore 3, India 1, Canada 1", cooldown_days=14,
-                                large_postings=150, crowded_applicants=100, max_crowded=2,
-                                release_after=15)
+    from jobagent.prompt import system_prompt
+    monkeypatch = pytest.MonkeyPatch()
+    for k, v in {"MAX_NEW_JOBS": 5, "MAX_PER_COMPANY": 2, "COMPANY_COOLDOWN_DAYS": 14,
+                 "MAX_CROWDED_PER_RUN": 2}.items():
+        monkeypatch.setattr(config, k, v)
+    text = system_prompt(today="2026-10-22", resume="r", criteria="c")
+    monkeypatch.undo()
     assert f"up to {config.FRESH_DAYS} days old" in text and "{" not in text
     flat = " ".join(text.split())
     assert "last 14 days is held back" in flat and "at most 2 can be recorded per run" in flat

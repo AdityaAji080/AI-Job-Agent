@@ -27,9 +27,6 @@ RUNS_CSV = DATA_DIR / "runs.csv"
 
 # --- Run limits -------------------------------------------------------------
 MAX_NEW_JOBS = int(os.environ.get("MAX_NEW_JOBS", "6"))
-# US listings are plentiful and easy to verify, so they would crowd out the
-# markets that matter more. Cap them per run.
-MAX_US_JOBS = int(os.environ.get("MAX_US_JOBS", "1"))
 # One large board (a university, a big employer) shouldn't fill a run on its own.
 # Roles past the cap stay in the pool for later runs.
 MAX_PER_COMPANY = int(os.environ.get("MAX_PER_COMPANY", "1"))
@@ -48,11 +45,16 @@ MAX_CROWDED_PER_RUN = int(os.environ.get("MAX_CROWDED_PER_RUN", "2"))
 # person); "unless_declined" for every job unless the posting asks not to send one.
 # A letter can always be forced for one job with the Tailor CVs workflow's "letter" box.
 COVER_LETTERS = os.environ.get("COVER_LETTERS", "when_required")
-# Each market's share of a run's slots. A market at its share may take more only once
-# every other market still under its share has no candidates left, so spare slots flow
-# over and none are wasted. Singapore first (where the MSc is), then India and Canada.
-# Override with MARKET_SHARES="Singapore=0.6,India=0.2,Canada=0.2".
-DEFAULT_MARKET_SHARES = {"Singapore": 0.6, "India": 0.2, "Canada": 0.2}
+# --- Target markets -------------------------------------------------------------
+# MARKET_SHARES names the countries this person is looking in, in priority order, with each
+# one's share of a run's slots: MARKET_SHARES="Singapore=0.6,India=0.2,Canada=0.2". Markets
+# with equal shares are worked together, as equals. A market at its share may take more
+# only once every other market still under its share has had a fair look, so spare slots
+# flow over and none are wasted. Names come from COUNTRIES below. Required for a run.
+#
+# SIDE_MARKETS are countries judged from the pool only, last, with no discovery and a cap
+# per run: SIDE_MARKETS="United States=1". Useful for a market with plentiful listings that
+# would otherwise fill the run. Postings anywhere else are dropped before the model.
 
 
 def _parse_shares(text: str) -> dict[str, float]:
@@ -63,11 +65,25 @@ def _parse_shares(text: str) -> dict[str, float]:
             if name.strip() and float(value) > 0:
                 shares[name.strip()] = float(value)
         except ValueError:
-            continue  # a malformed entry falls back to the defaults below
-    return shares or dict(DEFAULT_MARKET_SHARES)
+            continue  # a malformed entry is ignored; check_markets() reports what's left
+    return shares
+
+
+def _parse_caps(text: str) -> dict[str, int]:
+    caps = {}
+    for part in (text or "").split(","):
+        name, _, value = part.partition("=")
+        try:
+            if name.strip() and int(value) >= 0:
+                caps[name.strip()] = int(value)
+        except ValueError:
+            continue
+    return caps
 
 
 MARKET_SHARES = _parse_shares(os.environ.get("MARKET_SHARES", ""))
+SIDE_MARKETS = {m: n for m, n in _parse_caps(os.environ.get("SIDE_MARKETS", "")).items()
+                if m not in MARKET_SHARES}
 # A market under its share holds its spare slots only until this many of its candidates
 # have been judged (recorded or skipped) this run. Pools run to thousands, so "until it has
 # no candidates left" would hold them all run; after a fair look that found too little,
@@ -76,12 +92,23 @@ MARKET_RELEASE_AFTER = int(os.environ.get("MARKET_RELEASE_AFTER", "15"))
 
 
 def market_slots(max_jobs: int | None = None) -> dict[str, int]:
-    """Slots per shared market for a run: 5 jobs -> Singapore 3, India 1, Canada 1."""
+    """Slots per target market for a run: 5 jobs at 0.6/0.2/0.2 -> 3, 1, 1."""
     n = MAX_NEW_JOBS if max_jobs is None else max_jobs
     return {m: max(1, int(n * s + 0.5)) for m, s in MARKET_SHARES.items()}
+
+
+def market_groups() -> list[list[str]]:
+    """Target markets grouped into priority tiers: equal shares share a tier."""
+    groups: list[list[str]] = []
+    for share in sorted(set(MARKET_SHARES.values()), reverse=True):
+        groups.append([m for m, s in MARKET_SHARES.items() if s == share])
+    return groups
+
+
 MAX_BUDGET_USD = float(os.environ.get("MAX_BUDGET_USD", "2.00"))
 # Share of MAX_BUDGET_USD held back from judging for a second, discovery-only session aimed
-# at India and Canada, whose pools are small and keep returning the same employers. The
+# at the target markets with the fewest registered boards, whose pools keep returning the
+# same employers. The
 # judging session gets the rest; the discovery session gets whatever is left after it
 # (at least this share), and is skipped when under DISCOVERY_MIN_USD. 0 turns it off.
 DISCOVERY_RESERVE = float(os.environ.get("DISCOVERY_RESERVE", "0.3"))
@@ -98,8 +125,11 @@ MAX_BOARD_FAILURES = 3
 # none ever recorded, from an employer never recorded anywhere, is disabled: it only adds
 # crowded or ill-fitting roles. Re-enable in boards.csv; 0 turns this off.
 BOARD_RETIRE_AFTER = int(os.environ.get("BOARD_RETIRE_AFTER", "300"))
+# Keyword searches for sources too big to list in full (Workday tenants, MyCareersFuture).
+# SEARCH_TERMS="backend engineer,platform engineer,data engineer" replaces both lists below.
+_SEARCH_TERMS = [t.strip() for t in os.environ.get("SEARCH_TERMS", "").split(",") if t.strip()]
 # Workday tenants are huge, so we search them rather than list everything.
-WORKDAY_SEARCH_TERMS = [
+WORKDAY_SEARCH_TERMS = _SEARCH_TERMS or [
     "machine learning", "AI engineer", "software engineer", "computer vision",
     "research engineer", "robotics", "embedded", "perception",
 ]
@@ -109,7 +139,7 @@ DESCRIPTION_CHARS = 12000  # how much of a posting the model sees per get_postin
 # --- MyCareersFuture (Singapore's national job portal) -------------------------
 # Employers must advertise there for 14 days before applying for an Employment Pass,
 # so it covers the long tail of Singapore employers, early in each posting's life.
-MCF_SEARCH_TERMS = [
+MCF_SEARCH_TERMS = _SEARCH_TERMS or [
     "machine learning", "artificial intelligence", "AI engineer", "deep learning",
     "computer vision", "LLM", "generative AI", "NLP", "MLOps", "data scientist",
     "research engineer", "robotics", "embedded software", "software engineer",
@@ -130,13 +160,12 @@ TITLE_INCLUDE = re.compile(
 )
 TITLE_EXCLUDE = re.compile(
     r"\bintern\b|internship|\bco-?op\b|apprentice|working student|"
-    r"\bsales\b|account (executive|manager)|business development|recruit|talent|"
-    r"marketing|\blegal\b|counsel|paralegal|finance|accountant|accounting|payroll|"
-    r"\bhr\b|people (partner|operations)|"
+    r"\bsales\b|account (executive|manager)|business development|recruit|"
+    r"counsel|paralegal|accountant|"
+    r"people (partner|operations)|"
     r"data analyst|business analyst|business intelligence|\bbi (developer|engineer|analyst)\b|"
-    r"reporting analyst|dashboard|"
+    r"reporting analyst|"
     r"customer (success|support)|support specialist|"
-    r"(business|sales|revenue|people|marketing|warehouse|terminal|fleet|store) operations|"
     r"operations (manager|associate|analyst|specialist|coordinator)|"
     r"(product|program|project|office|facilities) manager|"
     # Clear people-management and leadership titles. A bare "Manager" is left for the
@@ -155,19 +184,22 @@ TITLE_EXCLUDE = re.compile(
     r"(graphic|visual|ux|ui|product) designer",
     re.I,
 )
+# Department words: they rule a title out only when it names no engineering role, so
+# "Finance Manager" goes but "Backend Engineer, Payments & Finance" stays.
+TITLE_EXCLUDE_UNLESS_ENGINEERING = re.compile(
+    r"marketing|\blegal\b|finance|accounting|payroll|\bhr\b|talent|dashboard|"
+    r"(business|sales|revenue|people|marketing|warehouse|terminal|fleet|store) operations",
+    re.I,
+)
+ENGINEERING_ROLE = re.compile(
+    r"engineer\b|developer|programmer|scientist|\bswe\b|\bsde\b|\bmle\b|architect", re.I)
 
-# --- Markets ------------------------------------------------------------------
-# Priority tiers: lower is worked first. Singapore comes first, India and Canada share
-# the second tier, the US comes last (and is capped, above).
-MARKET_TIERS = {
-    "Singapore": 1,
-    "India": 2, "Canada": 2,
-    "Remote (unspecified)": 3, "Unknown": 3,
-    "United States": 4,
-}
-# Detection order: for a multi-city listing, the first market that matches wins,
-# so this follows the priority tiers.
-MARKETS: list[tuple[str, re.Pattern]] = [
+# --- Countries ----------------------------------------------------------------
+# Every country a posting can be placed in. MARKET_SHARES and SIDE_MARKETS use these names.
+# For a multi-city listing, the person's markets are checked first, in priority order, so
+# "Singapore / Bengaluru" counts for whichever comes first for them; then the rest in this
+# order. Add a country here (with its main cities) to make it usable as a market.
+COUNTRIES: list[tuple[str, re.Pattern]] = [
     ("Singapore", re.compile(r"singapore|^\s*sg\s*$", re.I)),
     ("India", re.compile(
         # "Little India" is a district of Singapore, not the country.
@@ -189,40 +221,138 @@ MARKETS: list[tuple[str, re.Pattern]] = [
         r"palo alto|menlo park|sunnyvale|san jose|san mateo|redmond|pittsburgh|denver|"
         r"atlanta|washington|ann arbor|detroit|miami|dallas|houston|bay area|"
         r"alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|florida|"
-        r"georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|"
+        r"georgia(?!,? ?(tbilisi|country))|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|maine|"
         r"maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|nebraska|"
         r"nevada|new hampshire|new jersey|new mexico|north carolina|north dakota|ohio|"
         r"oklahoma|oregon|pennsylvania|rhode island|south carolina|south dakota|tennessee|"
         r"texas|utah|vermont|virginia|wisconsin|wyoming",
         re.I)),
+    ("United Kingdom", re.compile(r"\buk\b|united kingdom|england|scotland|wales|london|cambridge, uk|"
+                                  r"oxford|edinburgh|glasgow|manchester|birmingham|bristol|leeds|belfast|cardiff|"
+                                  r"northern ireland|\bderry\b|londonderry|"
+                                  r"reading, uk|nottingham|sheffield|liverpool|newcastle(?!,? ?(nsw|australia))|"
+                                  r"\bbath\b", re.I)),
+    ("Ireland", re.compile(r"(?<!northern )ireland|dublin|cork\b|galway|limerick|waterford", re.I)),
+    ("Germany", re.compile(r"germany|deutschland|berlin|munich|m[uü]nchen|hamburg|frankfurt|cologne|k[oö]ln|stuttgart|d[uü]sseldorf|"
+                           r"leipzig|nuremberg|n[uü]rnberg|hannover|hanover|dresden|bremen|karlsruhe|heidelberg|"
+                           r"\bbonn\b|\bessen\b|dortmund|mannheim|aachen|darmstadt", re.I)),
+    ("France", re.compile(r"france|paris|lyon|toulouse|marseille|nantes|grenoble", re.I)),
+    ("Netherlands", re.compile(r"netherlands|amsterdam|rotterdam|utrecht|eindhoven|the hague|den haag|delft|haarlem|"
+                               r"groningen|leiden|nijmegen|arnhem|\btilburg|breda", re.I)),
+    ("Belgium", re.compile(r"belgium|brussels|antwerp|ghent", re.I)),
+    ("Switzerland", re.compile(r"switzerland|z[uü]rich|geneva|lausanne|basel|\bbern\b", re.I)),
+    ("Austria", re.compile(r"austria|vienna|wien|graz", re.I)),
+    ("Poland", re.compile(r"poland|warsaw|krak[oó]w|wroc[lł]aw|gda[nń]sk|pozna[nń]", re.I)),
+    ("Spain", re.compile(r"spain|madrid|barcelona|valencia|seville", re.I)),
+    ("Portugal", re.compile(r"portugal|lisbon|porto\b", re.I)),
+    ("Italy", re.compile(r"italy|milan|rome\b|turin|bologna", re.I)),
+    ("Sweden", re.compile(r"sweden|stockholm|gothenburg|malm[oö]", re.I)),
+    ("Denmark", re.compile(r"denmark|copenhagen|aarhus", re.I)),
+    ("Norway", re.compile(r"norway|oslo|bergen", re.I)),
+    ("Finland", re.compile(r"finland|helsinki|espoo|tampere", re.I)),
+    ("Czechia", re.compile(r"czech|prague|brno", re.I)),
+    ("Romania", re.compile(r"romania|bucharest|cluj", re.I)),
+    ("Hungary", re.compile(r"hungary|budapest", re.I)),
+    ("Ukraine", re.compile(r"ukraine|kyiv|kiev|lviv", re.I)),
+    ("Serbia", re.compile(r"serbia|belgrade|novi sad", re.I)),
+    ("Greece", re.compile(r"greece|athens", re.I)),
+    ("Turkey", re.compile(r"turkey|t[uü]rkiye|istanbul|ankara", re.I)),
+    ("Israel", re.compile(r"israel|tel aviv|jerusalem|haifa", re.I)),
+    ("United Arab Emirates", re.compile(r"\buae\b|united arab emirates|dubai|abu dhabi", re.I)),
+    ("Saudi Arabia", re.compile(r"saudi|riyadh|jeddah", re.I)),
+    ("Qatar", re.compile(r"qatar|doha", re.I)),
+    ("Egypt", re.compile(r"egypt|cairo", re.I)),
+    ("Nigeria", re.compile(r"nigeria|lagos", re.I)),
+    ("Kenya", re.compile(r"kenya|nairobi", re.I)),
+    ("South Africa", re.compile(r"south africa|cape town|johannesburg", re.I)),
+    ("Japan", re.compile(r"japan|tokyo|osaka|kyoto|yokohama|fukuoka", re.I)),
+    ("South Korea", re.compile(r"korea|seoul|busan|pangyo", re.I)),
+    ("China", re.compile(r"china|beijing|shanghai|shenzhen|hangzhou|guangzhou|chengdu", re.I)),
+    ("Hong Kong", re.compile(r"hong kong", re.I)),
+    ("Taiwan", re.compile(r"taiwan|taipei|hsinchu", re.I)),
+    ("Philippines", re.compile(r"philippines|manila|cebu", re.I)),
+    ("Vietnam", re.compile(r"vietnam|viet nam|hanoi|ho chi minh", re.I)),
+    ("Indonesia", re.compile(r"indonesia|jakarta", re.I)),
+    ("Malaysia", re.compile(r"malaysia|kuala lumpur|penang|johor", re.I)),
+    ("Thailand", re.compile(r"thailand|bangkok", re.I)),
+    ("Australia", re.compile(r"australia|sydney|melbourne|brisbane|perth|adelaide|canberra|, ?(nsw|vic|qld)\b", re.I)),
+    ("New Zealand", re.compile(r"new zealand|auckland|wellington|christchurch", re.I)),
+    ("Brazil", re.compile(r"brazil|brasil|s[aã]o paulo|rio de janeiro", re.I)),
+    ("Mexico", re.compile(r"mexico(?!,? ?(nm|new mexico))|ciudad de m|guadalajara|monterrey", re.I)),
+    ("Argentina", re.compile(r"argentina|buenos aires", re.I)),
+    ("Colombia", re.compile(r"colombia|bogot[aá]|medell[ií]n", re.I)),
+    ("Chile", re.compile(r"chile|santiago", re.I)),
+    ("Peru", re.compile(r"peru\b|lima\b", re.I)),
+    ("Pakistan", re.compile(r"pakistan|karachi|lahore|islamabad", re.I)),
+    ("Bangladesh", re.compile(r"bangladesh|dhaka", re.I)),
+    ("Sri Lanka", re.compile(r"sri lanka|colombo", re.I)),
 ]
-# "Austin, TX". Checked after every market name above, because several state codes are
-# also country codes ("Berlin, DE", "Tel Aviv, IL", "Jakarta, ID"): see filters.market_of.
+COUNTRY_NAMES = [name for name, _ in COUNTRIES]
+# Two-letter codes, for telling "Bengaluru, IN" (India) from "Dublin, CA" (California).
+ISO_CODES = {
+    "Singapore": "sg", "India": "in", "Canada": "ca", "United States": "us", "United Kingdom": "gb",
+    "Ireland": "ie", "Germany": "de", "France": "fr", "Netherlands": "nl", "Belgium": "be",
+    "Switzerland": "ch", "Austria": "at", "Poland": "pl", "Spain": "es", "Portugal": "pt", "Italy": "it",
+    "Sweden": "se", "Denmark": "dk", "Norway": "no", "Finland": "fi", "Czechia": "cz", "Romania": "ro",
+    "Hungary": "hu", "Ukraine": "ua", "Serbia": "rs", "Greece": "gr", "Turkey": "tr", "Israel": "il",
+    "United Arab Emirates": "ae", "Saudi Arabia": "sa", "Qatar": "qa", "Egypt": "eg", "Nigeria": "ng",
+    "Kenya": "ke", "South Africa": "za", "Japan": "jp", "South Korea": "kr", "China": "cn",
+    "Hong Kong": "hk", "Taiwan": "tw", "Philippines": "ph", "Vietnam": "vn", "Indonesia": "id",
+    "Malaysia": "my", "Thailand": "th", "Australia": "au", "New Zealand": "nz", "Brazil": "br",
+    "Mexico": "mx", "Argentina": "ar", "Colombia": "co", "Chile": "cl", "Peru": "pe",
+    "Pakistan": "pk", "Bangladesh": "bd", "Sri Lanka": "lk",
+}
+# Regions that name no single country. A posting there is kept (as Remote or Unknown) when
+# the region includes one of the person's markets, and dropped otherwise.
+_EUROPE = ["United Kingdom", "Ireland", "Germany", "France", "Netherlands", "Belgium", "Switzerland",
+           "Austria", "Poland", "Spain", "Portugal", "Italy", "Sweden", "Denmark", "Norway", "Finland",
+           "Czechia", "Romania", "Hungary", "Ukraine", "Serbia", "Greece"]
+_MENA = ["Turkey", "Israel", "United Arab Emirates", "Saudi Arabia", "Qatar", "Egypt"]
+REGIONS: list[tuple[re.Pattern, list[str]]] = [
+    (re.compile(r"\beurope\b|\beu\b|\beea\b|european union", re.I), _EUROPE),
+    (re.compile(r"\bemea\b", re.I), _EUROPE + _MENA + ["Nigeria", "Kenya", "South Africa"]),
+    (re.compile(r"\bmena\b|middle east", re.I), _MENA),
+    (re.compile(r"\bapac\b|asia[- ]pacific|\basia\b|south[- ]east asia|\bsea\b(?= region)", re.I),
+     ["Singapore", "India", "Japan", "South Korea", "China", "Hong Kong", "Taiwan", "Philippines",
+      "Vietnam", "Indonesia", "Malaysia", "Thailand", "Australia", "New Zealand", "Pakistan",
+      "Bangladesh", "Sri Lanka"]),
+    (re.compile(r"\blatam\b|latin america|south america", re.I),
+     ["Brazil", "Mexico", "Argentina", "Colombia", "Chile", "Peru"]),
+    (re.compile(r"north america", re.I), ["United States", "Canada", "Mexico"]),
+]
+# "Austin, TX". Checked after every country above, because several state codes are also
+# country codes ("Berlin, DE", "Tel Aviv, IL", "Jakarta, ID"): see filters.market_of.
 US_STATE_CODE = re.compile(
     r", ?(al|ak|az|ar|ca|co|ct|de|fl|ga|hi|id|il|in|ia|ks|ky|la|me|md|ma|mi|mn|ms|mo|mt|"
     r"ne|nv|nh|nj|nm|ny|nc|nd|oh|ok|or|pa|ri|sc|sd|tn|tx|ut|vt|va|wa|wv|wi|wy|dc)\b", re.I)
-# State codes that are also ISO country codes. After a place named in OTHER_PLACES they
-# mean the country ("Berlin, DE"), not the state.
+# State codes that are also ISO country codes. After a place outside the US they mean the
+# country ("Berlin, DE"), not the state.
 COUNTRY_LIKE_STATE_CODES = {"al", "ar", "co", "de", "ga", "id", "il", "la", "ma", "md", "me", "mn",
                             "ms", "mt", "nc", "ne", "pa", "sc", "sd", "tn", "va"}
-# Locations that are clearly somewhere else. Anything matching no market and
-# none of these is kept as "Unknown" and ranked last, never silently dropped.
-OTHER_PLACES = re.compile(
-    r"\buk\b|united kingdom|england|london|cambridge, uk|edinburgh|manchester|ireland|dublin|"
-    r"germany|berlin|munich|m[uü]nchen|hamburg|frankfurt|france|paris|netherlands|amsterdam|"
-    r"belgium|brussels|switzerland|z[uü]rich|geneva|austria|vienna|poland|warsaw|krak[oó]w|"
-    r"spain|madrid|barcelona|portugal|lisbon|italy|milan|rome|sweden|stockholm|denmark|"
-    r"copenhagen|norway|oslo|finland|helsinki|czech|prague|romania|bucharest|hungary|budapest|"
-    r"ukraine|serbia|belgrade|greece|athens|turkey|istanbul|israel|tel aviv|\buae\b|dubai|"
-    r"abu dhabi|saudi|riyadh|qatar|doha|egypt|cairo|nigeria|lagos|kenya|nairobi|south africa|"
-    r"cape town|johannesburg|japan|tokyo|osaka|korea|seoul|china|beijing|shanghai|shenzhen|"
-    r"hangzhou|hong kong|taiwan|taipei|philippines|manila|vietnam|hanoi|ho chi minh|indonesia|"
-    r"jakarta|malaysia|kuala lumpur|thailand|bangkok|australia|sydney|melbourne|brisbane|"
-    r"new zealand|auckland|brazil|s[aã]o paulo|mexico|ciudad de m|argentina|buenos aires|"
-    r"colombia|bogot[aá]|chile|santiago|peru|lima|pakistan|bangladesh|sri lanka|\bemea\b|"
-    r"\beurope\b|\blatam\b",
-    re.I,
-)
+
+# Priority tiers: lower is worked first. The target markets by share (equal shares share a
+# tier), then Remote and Unknown, then the side markets.
+MARKET_TIERS: dict[str, int] = {}
+for _tier, _group in enumerate(market_groups(), start=1):
+    for _m in _group:
+        MARKET_TIERS[_m] = _tier
+_n = len(MARKET_TIERS and set(MARKET_TIERS.values()))
+MARKET_TIERS.update({"Remote (unspecified)": _n + 1, "Unknown": _n + 1})
+MARKET_TIERS.update({_m: _n + 2 for _m in SIDE_MARKETS})
+
+
+def check_markets() -> str:
+    """Why the market settings can't run, or "" if they can."""
+    if not MARKET_SHARES:
+        return ("MARKET_SHARES is not set. Name the countries to search, in priority order, with "
+                'each one\'s share of a run\'s slots, e.g. MARKET_SHARES="Germany=0.7,Netherlands=0.3".')
+    unknown = [m for m in [*MARKET_SHARES, *SIDE_MARKETS] if m not in COUNTRY_NAMES]
+    if unknown:
+        return (f"Unknown market name(s): {', '.join(unknown)}. Use these names: "
+                f"{', '.join(COUNTRY_NAMES)} (or add the country to config.COUNTRIES).")
+    return ""
+
+
 REMOTE = re.compile(r"remote|anywhere|distributed|work from home|\bwfh\b", re.I)
 STALE_DAYS = 90
 # Freshness tiers for ranking. Early applicants are screened first, so postings up to
