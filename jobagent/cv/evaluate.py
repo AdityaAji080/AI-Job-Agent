@@ -1,0 +1,354 @@
+"""Compare CV-tailoring setups on a fixed set of real postings: quality against cost.
+
+    python -m jobagent.cv.evaluate pick --n 20
+        choose (or extend) the case set, data/eval/cases.json: saved postings from the
+        tracker and the archive, spread across markets. The set only grows, so results
+        stay comparable from one run to the next.
+    python -m jobagent.cv.evaluate run [--configs current,sonnet-draft,no-revise] [--cases 20]
+                                       [--max-usd 15]
+        tailor every case with every setup (standard prices, no cover letters), then have
+        a judge model compare each setup's CV with the current one, blind and in both
+        orders. Writes data/eval/<run>/results.json and summary.md.
+
+Setups (`CONFIGS`): which model drafts, which reviews, and whether the revise step runs.
+The current pipeline is the reference. A cheaper setup is worth switching to when it wins
+or ties against the current one about as often as it loses, with no more unsupported
+claims and no more failed CVs.
+
+Company research is shared between setups (it is cached per company), so costs here
+leave it out. Everything is written under data/eval/, never to data/applications/.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .. import config, postings, store
+from . import llm
+from .content import load_source
+from .tailor import tailor
+
+OPUS, SONNET = "claude-opus-5-5", "claude-sonnet-5-5"
+
+
+@dataclass(frozen=True)
+class Setup:
+    draft: str
+    review: str
+    revise: bool = True
+
+
+CONFIGS = {
+    "current": Setup(llm.DRAFT_MODEL, llm.REVIEW_MODEL, True),
+    "sonnet-draft": Setup(SONNET, SONNET, True),
+    "no-revise": Setup(llm.DRAFT_MODEL, llm.REVIEW_MODEL, False),
+    "sonnet-no-revise": Setup(SONNET, SONNET, False),
+}
+REFERENCE = "current"
+JUDGE_MODEL = os.environ.get("EVAL_JUDGE_MODEL", OPUS)
+MIN_POSTING_CHARS = 800
+EST_USD_PER_CV = 0.35       # standard prices, used only to stop before the cap
+
+
+def _dir() -> Path:
+    return config.DATA_DIR / "eval"
+
+
+def _cases_path() -> Path:
+    return _dir() / "cases.json"
+
+
+# ---------------------------------------------------------------- the case set
+
+def _rows() -> list[dict]:
+    rows = list(store.read_jobs())
+    archive = config.DATA_DIR / "archive" / "applied.csv"
+    if archive.exists():
+        import csv
+        with open(archive, newline="", encoding="utf-8") as f:
+            rows += list(csv.DictReader(f))
+    return rows
+
+
+def load_cases() -> list[dict]:
+    p = _cases_path()
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else []
+
+
+def pick(n: int) -> list[dict]:
+    """Extend the case set to n cases. Existing cases stay; new ones are spread across
+    markets in a fixed pseudo-random order, so the same data gives the same set."""
+    cases = load_cases()
+    have = {c["url"] for c in cases}
+    pool: dict[str, list[dict]] = {}
+    for r in _rows():
+        url = r.get("url", "")
+        if not url or url in have:
+            continue
+        saved = postings.load(url)
+        if not saved or len(saved.get("text", "")) < MIN_POSTING_CHARS:
+            continue
+        have.add(url)
+        pool.setdefault(r.get("market") or "Unknown", []).append(
+            {"url": url, "company": r.get("company", ""), "role": r.get("role", ""),
+             "market": r.get("market", "")})
+    for market in pool:
+        pool[market].sort(key=lambda c: hashlib.sha1(c["url"].encode()).hexdigest())
+    markets = sorted(pool, key=lambda m: -len(pool[m]))
+    while len(cases) < n and any(pool.values()):
+        for m in markets:
+            if pool[m] and len(cases) < n:
+                case = pool[m].pop(0)
+                case["id"] = postings.posting_id(case["url"])[:10]
+                cases.append(case)
+    _dir().mkdir(parents=True, exist_ok=True)
+    _cases_path().write_text(json.dumps(cases, indent=1, ensure_ascii=False), encoding="utf-8")
+    return cases
+
+
+# ---------------------------------------------------------------- tailoring with a setup
+
+@contextmanager
+def _models(setup: Setup):
+    old = llm.DRAFT_MODEL, llm.REVIEW_MODEL
+    llm.DRAFT_MODEL, llm.REVIEW_MODEL = setup.draft, setup.review
+    try:
+        yield
+    finally:
+        llm.DRAFT_MODEL, llm.REVIEW_MODEL = old
+
+
+def _posting(case: dict) -> dict:
+    saved = postings.load(case["url"]) or {"text": ""}
+    return {"url": case["url"], "company": case["company"], "role": case["role"],
+            "market": case.get("market", ""), "text": saved["text"]}
+
+
+def run_setup(client, source: dict, case: dict, name: str, out: Path, log=print) -> dict:
+    setup = CONFIGS[name]
+    with _models(setup):
+        result = tailor(client, source, _posting(case), log=lambda m: log(f"    {m}"),
+                        out=out, revise=setup.revise, letters_on=False)
+    record = json.loads((out / "review.json").read_text(encoding="utf-8")) if (out / "review.json").exists() else {}
+    steps = record.get("steps", [])
+    usages = [u for s in steps if s["step"] != "research" for u in s["usage"]]
+    cv = record.get("final") or {}
+    return {
+        "ok": result.ok, "error": result.error,
+        "cost_usd": round(llm.cost(usages), 4),
+        "seconds": round(sum(s.get("seconds", 0) for s in steps if s["step"] != "research"), 1),
+        "first_pass_errors": record.get("first_pass_errors", 0),
+        "repairs": sum(s["step"] == "repair" for s in steps),
+        "revised": any(s["step"] == "revise" for s in steps),
+        "cv": cv,
+    }
+
+
+# ---------------------------------------------------------------- the judge
+
+JUDGE_SYSTEM = """You compare two CVs tailored for the same job posting, as the hiring
+manager for that posting would read them. Both were made from the same source profile
+below, by selecting and rewording it for the posting. Neither may claim anything the
+source doesn't support.
+
+Judge in this order:
+1. Accuracy. List every claim in each CV that the source doesn't support: a tool, number,
+   scope, responsibility or outcome the source doesn't state. Rewording is fine; new
+   facts are not. An unsupported claim is a serious fault.
+2. Fit. Which CV makes the stronger, clearer case for this posting's main requirements,
+   with the most relevant evidence first?
+3. Writing. Plain, specific and free of filler.
+
+Answer "tie" when neither is clearly better. Don't prefer a CV for being longer or for
+its position (A or B).
+
+<source>
+{source}
+</source>"""
+
+JUDGE_SCHEMA = llm._obj({
+    "unsupported_A": {"type": "array", "items": {"type": "string"}},
+    "unsupported_B": {"type": "array", "items": {"type": "string"}},
+    "winner": {"type": "string", "enum": ["A", "B", "tie"]},
+    "reason": {"type": "string"},
+})
+
+
+def judge_request(source: dict, posting: dict, cv_a: dict, cv_b: dict) -> dict:
+    return {
+        "model": JUDGE_MODEL, "max_tokens": 3000,
+        "system": [{"type": "text", "text": JUDGE_SYSTEM.format(source=llm.source_text(source)),
+                    "cache_control": {"type": "ephemeral"}}],
+        "output_config": llm._json_output(JUDGE_SCHEMA),
+        "messages": [{"role": "user", "content": llm._posting_block(posting)
+                      + f"\n\n<cv_A>\n{llm._cv_json(cv_a)}\n</cv_A>\n\n<cv_B>\n{llm._cv_json(cv_b)}\n</cv_B>"}],
+    }
+
+
+def compare(client, source: dict, posting: dict, candidate: dict, reference: dict) -> dict:
+    """Judge candidate against reference twice, swapping positions. A win counts only
+    when both orders agree; otherwise it's a tie."""
+    votes, unsupported_c, unsupported_r, cost, reasons = [], 0, 0, 0.0, []
+    for cand_is_a in (True, False):
+        a, b = (candidate, reference) if cand_is_a else (reference, candidate)
+        replies, used = llm.send(client, judge_request(source, posting, a, b))
+        cost += llm.cost(used)
+        v = llm.reply_json(replies[-1])
+        w = v.get("winner")
+        votes.append("tie" if w == "tie" else ("candidate" if (w == "A") == cand_is_a else "reference"))
+        unsupported_c += len(v.get("unsupported_A" if cand_is_a else "unsupported_B") or [])
+        unsupported_r += len(v.get("unsupported_B" if cand_is_a else "unsupported_A") or [])
+        reasons.append(v.get("reason", ""))
+    outcome = votes[0] if votes[0] == votes[1] else "tie"
+    return {"outcome": outcome, "votes": votes, "unsupported_candidate": unsupported_c / 2,
+            "unsupported_reference": unsupported_r / 2, "judge_cost_usd": round(cost, 4),
+            "reasons": reasons}
+
+
+# ---------------------------------------------------------------- a run
+
+def summarise(results: list[dict], names: list[str]) -> dict:
+    out = {}
+    ref_cost = [r["setups"][REFERENCE]["cost_usd"] for r in results
+                if REFERENCE in r["setups"] and r["setups"][REFERENCE]["ok"]]
+    for name in names:
+        rows = [r for r in results if name in r["setups"]]
+        if not rows:
+            continue
+        s = [r["setups"][name] for r in rows]
+        ok = [x for x in s if x["ok"]]
+        entry = {
+            "cases": len(s), "ok": len(ok),
+            "mean_cost_usd": round(sum(x["cost_usd"] for x in ok) / len(ok), 4) if ok else None,
+            "mean_seconds": round(sum(x["seconds"] for x in ok) / len(ok), 1) if ok else None,
+            "first_pass_errors": sum(x["first_pass_errors"] for x in s),
+            "repairs": sum(x["repairs"] for x in s),
+        }
+        if ref_cost and entry["mean_cost_usd"] is not None:
+            entry["cost_vs_current"] = round(entry["mean_cost_usd"] / (sum(ref_cost) / len(ref_cost)), 3)
+        if name != REFERENCE:
+            judged = [r["judged"][name] for r in rows if name in r.get("judged", {})]
+            entry.update({
+                "judged": len(judged),
+                "wins": sum(j["outcome"] == "candidate" for j in judged),
+                "ties": sum(j["outcome"] == "tie" for j in judged),
+                "losses": sum(j["outcome"] == "reference" for j in judged),
+                "unsupported_claims": round(sum(j["unsupported_candidate"] for j in judged), 1),
+                "unsupported_claims_current": round(sum(j["unsupported_reference"] for j in judged), 1),
+            })
+        out[name] = entry
+    return out
+
+
+def summary_markdown(summary: dict, run_id: str) -> str:
+    lines = [f"## CV tailoring evaluation {run_id}", "",
+             f"Judge: {JUDGE_MODEL}, blind, both orders (a win needs both). Costs exclude "
+             "company research.", "",
+             "| Setup | OK | Cost per CV | vs current | Wins / ties / losses vs current | "
+             "Unsupported claims (vs current's) | Repairs |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]
+    for name, e in summary.items():
+        wtl = (f"{e['wins']} / {e['ties']} / {e['losses']}" if "wins" in e else "reference")
+        uns = (f"{e['unsupported_claims']} ({e['unsupported_claims_current']})" if "wins" in e else "")
+        cost = f"${e['mean_cost_usd']:.3f}" if e["mean_cost_usd"] is not None else "n/a"
+        ratio = f"{e['cost_vs_current']:.0%}" if "cost_vs_current" in e else ""
+        lines.append(f"| {name} | {e['ok']}/{e['cases']} | {cost} | {ratio} | {wtl} | {uns} | {e['repairs']} |")
+    return "\n".join(lines) + "\n"
+
+
+def run(client, source: dict, names: list[str], n_cases: int, max_usd: float, log=print) -> Path:
+    if REFERENCE not in names:
+        names = [REFERENCE, *names]
+    cases = load_cases()[:n_cases]
+    if not cases:
+        raise SystemExit("No cases yet: run `python -m jobagent.cv.evaluate pick --n 20` first.")
+    run_id = datetime.now(timezone.utc).strftime("%Y-%m-%d_%H%M")
+    root = _dir() / run_id
+    root.mkdir(parents=True, exist_ok=True)
+    spent, results = 0.0, []
+    for i, case in enumerate(cases, 1):
+        log(f"[{i}/{len(cases)}] {case['company']}: {case['role']}")
+        row = {"case": case, "setups": {}, "judged": {}}
+        for name in names:
+            if spent + EST_USD_PER_CV > max_usd:
+                log(f"  stopping: the next CV could pass the ${max_usd:.2f} cap (spent ${spent:.2f})")
+                break
+            log(f"  {name}")
+            r = run_setup(client, source, case, name, root / case["id"] / name, log)
+            spent += r["cost_usd"]
+            row["setups"][name] = r
+        ref = row["setups"].get(REFERENCE)
+        for name, r in row["setups"].items():
+            if name == REFERENCE or not (ref and ref["ok"] and r["ok"]):
+                continue
+            try:
+                j = compare(client, source, _posting(case), r["cv"], ref["cv"])
+            except llm.TailorError as exc:
+                log(f"  judge failed for {name}: {exc}")
+                continue
+            spent += j["judge_cost_usd"]
+            row["judged"][name] = j
+        results.append(row)
+        _write(root, run_id, results, names, spent)
+        if spent + EST_USD_PER_CV > max_usd:
+            break
+    log(f"\nSpent about ${spent:.2f}. Results in {root}")
+    return root
+
+
+def _write(root: Path, run_id: str, results: list[dict], names: list[str], spent: float) -> None:
+    summary = summarise(results, names)
+    slim = [{**r, "setups": {k: {kk: vv for kk, vv in v.items() if kk != "cv"} for k, v in r["setups"].items()}}
+            for r in results]
+    (root / "results.json").write_text(json.dumps(
+        {"run": run_id, "judge": JUDGE_MODEL, "spent_usd": round(spent, 2),
+         "setups": {n: CONFIGS[n].__dict__ for n in names}, "summary": summary, "cases": slim},
+        indent=1, ensure_ascii=False), encoding="utf-8")
+    md = summary_markdown(summary, run_id)
+    (root / "summary.md").write_text(md, encoding="utf-8")
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("pick")
+    p.add_argument("--n", type=int, default=20)
+    r = sub.add_parser("run")
+    r.add_argument("--configs", default="current,sonnet-draft,no-revise")
+    r.add_argument("--cases", type=int, default=20)
+    r.add_argument("--max-usd", type=float, default=15.0)
+    args = ap.parse_args(argv)
+    if args.cmd == "pick":
+        cases = pick(args.n)
+        print(f"{len(cases)} cases in {_cases_path()}")
+        for c in cases:
+            print(f"  [{c.get('market') or '?'}] {c['company']}: {c['role']}")
+        return 0
+    names = [n.strip() for n in args.configs.split(",") if n.strip()]
+    unknown = [n for n in names if n not in CONFIGS]
+    if unknown:
+        print(f"Unknown setup(s): {', '.join(unknown)}. Choose from {', '.join(CONFIGS)}.", file=sys.stderr)
+        return 2
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        print("Set ANTHROPIC_API_KEY first.", file=sys.stderr)
+        return 2
+    import anthropic
+    source = load_source(config.CV_SOURCE_PATH)
+    root = run(anthropic.Anthropic(), source, names, args.cases, args.max_usd)
+    md = (root / "summary.md").read_text(encoding="utf-8")
+    print(md)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write(md)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

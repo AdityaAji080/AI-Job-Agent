@@ -100,8 +100,11 @@ def letter_column(decision: dict | None, pdf: Path | None, error: str = "", forc
 
 # ---------------------------------------------------------------- the pipeline
 
-def tailor(client, source: dict, posting: dict, log=print, force_letter: bool = False) -> Result:
-    out = out_dir_for(posting)
+def tailor(client, source: dict, posting: dict, log=print, force_letter: bool = False, *,
+           out: Path | None = None, revise: bool = True, letters_on: bool = True) -> Result:
+    """`out`, `revise` and `letters_on` exist for the evaluation (jobagent.cv.evaluate): it
+    writes elsewhere, can skip the revise step, and never spends on letters."""
+    out = out or out_dir_for(posting)
     out.mkdir(parents=True, exist_ok=True)
     usages: list[dict] = []
     record: dict = {"posting": {k: posting.get(k, "") for k in ("company", "role", "url")},
@@ -150,7 +153,7 @@ def tailor(client, source: dict, posting: dict, log=print, force_letter: bool = 
         log("  reviewing")
         review = llm.reply_json(step("critique", llm.critique_request(source, posting, cv, notes))[-1])
         record["review"] = review
-        if review.get("verdict") != "ready" or review.get("grounding"):
+        if revise and (review.get("verdict") != "ready" or review.get("grounding")):
             log(f"  revising ({len(review.get('grounding') or [])} grounding, "
                 f"{len(review.get('coverage') or [])} coverage, "
                 f"{len(review.get('emphasis') or [])} emphasis points)")
@@ -161,6 +164,7 @@ def tailor(client, source: dict, posting: dict, log=print, force_letter: bool = 
 
         # 4. The automatic content checks, with up to two repair attempts.
         problems = check_content(source, cv)
+        record["first_pass_errors"] = sum(p.level == "error" for p in problems)
         for attempt in range(MAX_REPAIRS):
             errors = [p for p in problems if p.level == "error"]
             if not errors:
@@ -179,7 +183,7 @@ def tailor(client, source: dict, posting: dict, log=print, force_letter: bool = 
 
         # 5. The cover letter, on the finished CV, when the posting needs one.
         letter, letter_error = None, ""
-        if force_letter or letters.wanted(decision):
+        if letters_on and (force_letter or letters.wanted(decision)):
             letter, letter_error = _write_letter(step, source, posting, cv, notes, decision, record, log)
 
         # 6. Render, fit, and check the PDFs.
