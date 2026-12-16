@@ -82,3 +82,22 @@ def test_snapshot_and_stale(data, tmp_path):
     out = tmp_path / "snap.json"
     tracker.main(["snapshot", str(out)])
     assert json.loads(out.read_text())["count"] == 2
+
+
+def test_snapshot_keeps_archived_applied_history(data):
+    ids = add("Acme")
+    arch = config.DATA_DIR / "archive"
+    arch.mkdir()
+    fields = list(rows(config.JOBS_CSV)[0].keys()) + ["archived", "folder"]
+    old = {f: "" for f in fields} | {"company": "Old", "role": "R", "url": "https://x.example/old", "why": "long note",
+                                     "status": "Rejected", "applied": "Yes", "archived": "2026-11-01",
+                                     "cv": "archive/old_r/CV.pdf"}
+    dup = old | {"company": "Acme", "url": "https://jobs.lever.co/acme/1"}      # also still in jobs.csv
+    tracker._write(arch / "applied.csv", fields, [old, dup])
+    doc = tracker.snapshot()
+    assert doc["count"] == 1 and doc["archived"] == 1
+    hist = [j for j in doc["jobs"] if j.get("archived")]
+    assert [(j["company"], j["applied"], j["status"], j["archived"], j["cv"]) for j in hist] == \
+        [("Old", "yes", "rejected", "2026-11-01", "archive/old_r/CV.pdf")]
+    assert "why" not in hist[0]
+    assert {j["id"] for j in doc["jobs"]} == {ids["Acme"], tracker.job_id("https://x.example/old")}

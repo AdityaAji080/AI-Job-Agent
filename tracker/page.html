@@ -114,7 +114,7 @@ button,input,select{font:inherit;color:inherit}
     <input id="q" type="search" placeholder="Search company, role, notes" aria-label="Search">
   </div>
   <div class="list" id="list"><div class="empty">Loading jobs…</div></div>
-  <p class="note">Marks save here at once and reach <code>jobs.csv</code> at the next sync. The next search run archives them, as before.</p>
+  <p class="note">Marks save here at once and reach <code>jobs.csv</code> at the next sync. The next search run archives them, as before; archived applications stay in the Applied tab.</p>
 </section>
 </main>
 <script>
@@ -133,7 +133,7 @@ const when = iso => { if(!iso) return "never"; const d = new Date(iso); return i
 
 const gh = (kind, p) => p && REPO ? `https://github.com/${REPO}/${kind}/main/data/${p.split("/").map(encodeURIComponent).join("/")}` : "";
 const dir = p => p && p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
-function state(j){ const m = marks[j.id]; const want = m ? (m.applied||"") : j.applied; return { eff: want==="yes"?"yes":want==="no"?"no":"", pending: !!m && (m.applied||"") !== j.applied }; }
+function state(j){ if(j.archived) return { eff: "yes", pending: false }; const m = marks[j.id]; const want = m ? (m.applied||"") : j.applied; return { eff: want==="yes"?"yes":want==="no"?"no":"", pending: !!m && (m.applied||"") !== j.applied }; }
 
 function render(){
   const mk = $("mkt").value, q = $("q").value.trim().toLowerCase(), so = $("sort").value;
@@ -157,14 +157,15 @@ function render(){
   if(!rows.length){ $("list").innerHTML = `<div class="empty">${jobs.length?"Nothing here with these filters.":"No jobs yet: they arrive at the next sync."}</div>`; return; }
   $("list").innerHTML = rows.map(j => {
     const s = state(j), b = busy.has(j.id), fresh = j.date_added===today;
-    const tag = s.pending ? `<span class="tag p">waiting to sync</span>` : s.eff ? `<span class="tag d">in jobs.csv</span>` : "";
-    const acts = s.eff
+    const tag = j.archived ? (LABEL[j.status] ? `<span class="tag ${esc(j.status)}">${esc(LABEL[j.status])}</span>` : `<span class="tag d">archived</span>`)
+      : s.pending ? `<span class="tag p">waiting to sync</span>` : s.eff ? `<span class="tag d">in jobs.csv</span>` : "";
+    const acts = j.archived ? "" : s.eff
       ? `<button class="btn" data-a="undo" data-id="${esc(j.id)}" ${b?"disabled":""}>Undo</button>`
       : `<button class="btn" data-a="no" data-id="${esc(j.id)}" ${b?"disabled":""}>Skip</button><button class="btn yes" data-a="yes" data-id="${esc(j.id)}" ${b?"disabled":""}>Applied</button>`;
     return `<article class="job ${s.eff}">
       <div class="top"><div class="co">${esc(j.company)} <span>· ${esc(j.role)}</span></div>${tag}</div>
-      <div class="meta"><span class="mk">${esc(j.market||"Unknown")}</span><span>${esc(j.location)}</span>${j.exp?`<span>${esc(j.exp)}</span>`:""}${j.pay?`<span>${esc(j.pay)}</span>`:""}${j.posted?`<span>posted ${esc(ago(j.posted))}</span>`:""}<span class="${fresh?"new":""}">added ${esc(ago(j.date_added))}</span>${j.deadline?`<span>${esc(j.deadline)}</span>`:""}</div>
-      <p class="why" title="Show all">${esc(j.why)}</p>
+      <div class="meta"><span class="mk">${esc(j.market||"Unknown")}</span><span>${esc(j.location)}</span>${j.exp?`<span>${esc(j.exp)}</span>`:""}${j.pay?`<span>${esc(j.pay)}</span>`:""}${j.posted?`<span>posted ${esc(ago(j.posted))}</span>`:""}<span class="${fresh?"new":""}">added ${esc(ago(j.date_added))}</span>${j.archived?`<span>archived ${esc(ago(j.archived))}</span>`:""}${j.deadline?`<span>${esc(j.deadline)}</span>`:""}</div>
+      ${j.why?`<p class="why" title="Show all">${esc(j.why)}</p>`:""}
       <div class="acts">
         ${safe(j.url)?`<a class="btn" href="${safe(j.url)}" target="_blank" rel="noopener">Posting ↗</a>`:""}
         ${j.cv?`<a class="btn" href="${esc(gh("blob",j.cv))}" target="_blank" rel="noopener">CV ↗</a>`:`<span class="note">CV not ready yet</span>`}
