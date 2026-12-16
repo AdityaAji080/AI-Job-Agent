@@ -3,7 +3,9 @@
 The page lets you work through jobs.csv in a browser: open the posting and the tailored
 CV, then mark the job applied or skipped. Its database holds:
 
-  snapshots/<hash>  the open jobs from jobs.csv              (written by `snapshot`)
+  snapshots/<hash>  the jobs in jobs.csv, plus every job archived as applied
+                    (archive/applied.csv), so the Applied tab keeps the full history
+                                                              (written by `snapshot`)
   marks/<job id>    {"applied": "yes" | "no" | "", "at"}       (written by the page)
   outcomes/<job id> employer replies found in email           (written by the sync task)
   meta/sync         last sync, Gmail checkpoint, task id      (written by the sync task)
@@ -171,10 +173,38 @@ def snapshot() -> dict:
             "cv": cv if cv.endswith(".pdf") else "",
             "letter": cl if cl.endswith(".pdf") else "",
         })
-    body = {"repo": data_repo(), "daily_goal": int(os.environ.get("TRACKER_DAILY_GOAL", "6")), "jobs": jobs}
+    history = archived_applied({j["id"] for j in jobs})
+    body = {"repo": data_repo(), "daily_goal": int(os.environ.get("TRACKER_DAILY_GOAL", "6")),
+            "jobs": jobs + history}
     digest = hashlib.sha1(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
     return {"hash": digest, "synced_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            **_last_commit(), "count": len(jobs), **body}
+            **_last_commit(), "count": len(jobs), "archived": len(history), **body}
+
+
+def archived_applied(skip: set[str] = frozenset()) -> list[dict]:
+    """Jobs the search run archived as applied, for the page's Applied tab.
+
+    The fit note is left out: it is long, no longer needed once applied, and a snapshot
+    must stay under the database's 256 KiB document limit as the history grows.
+    """
+    out = []
+    for r in _read(_archive())[1]:
+        jid = job_id(r["url"])
+        if jid in skip:
+            continue
+        cv = (r.get("cv") or "").strip()
+        cl = (r.get("cover_letter") or "").strip()
+        out.append({
+            "id": jid, "date_added": r.get("date_added", ""),
+            "company": r.get("company", ""), "role": r.get("role", ""),
+            "location": r.get("location", ""), "market": r.get("market", ""),
+            "posted": r.get("posted", ""), "url": r.get("url", ""),
+            "applied": "yes", "archived": r.get("archived", ""),
+            "status": (r.get("status") or "").strip().lower(),
+            "cv": cv if cv.endswith(".pdf") else "",
+            "letter": cl if cl.endswith(".pdf") else "",
+        })
+    return out
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -196,7 +226,7 @@ def main(argv: list[str] | None = None) -> None:
     elif cmd == "snapshot":
         doc = snapshot()
         Path(arg).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-        print(json.dumps({"hash": doc["hash"], "count": doc["count"], "repo": doc["repo"],
+        print(json.dumps({"hash": doc["hash"], "count": doc["count"], "archived": doc["archived"], "repo": doc["repo"],
                           "bytes": len(json.dumps(doc, ensure_ascii=False).encode())}))
     else:
         sys.exit(f"unknown command {cmd!r}\n\n{__doc__}")
