@@ -180,6 +180,19 @@ def best_option(options: list[str], value: str, kind: str = SELECT) -> int | Non
     return max(scored)[1] if scored else None
 
 
+def location_searches(place: str) -> list[str]:
+    """What to type into a place search, widest first: "Bedford", then "Bedford, Nova Scotia",
+    the whole place, and "Bedford Canada", for when the first suggestions are a same-named
+    town elsewhere (Bedford, England)."""
+    parts = [x.strip() for x in str(place).split(",") if x.strip()]
+    if not parts:
+        return []
+    out = [parts[0]]
+    if len(parts) > 1:
+        out += [", ".join(parts[:2]), ", ".join(parts), f"{parts[0]} {parts[-1]}"]
+    return list(dict.fromkeys(out))
+
+
 # ---------------------------------------------------------------- the browser
 
 class Page:
@@ -412,7 +425,7 @@ class Page:
         picked: list[str] = []
         for v in values:
             pick_text = None
-            tries = [v.split(",")[0].strip()] if kind == LOCATION else [v]
+            tries = location_searches(v) if kind == LOCATION else [v]
             if kind != LOCATION and len(v) > 25:
                 tries.append(" ".join(v.split()[:2]))      # long answers: search by the first words
             for typed in tries:
@@ -420,7 +433,7 @@ class Page:
                 if kind != MULTI:
                     el.fill("")     # in a multi-select, clearing would remove the last choice
                 el.type(typed, delay=40)
-                deadline = time.time() + (10 if kind == LOCATION else 5)
+                deadline = time.time() + (6 if kind == LOCATION else 5)
                 while time.time() < deadline:
                     page.wait_for_timeout(400)
                     opts = self._options(el)
