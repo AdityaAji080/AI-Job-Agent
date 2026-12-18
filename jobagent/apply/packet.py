@@ -53,7 +53,7 @@ def _greenhouse_boards() -> dict[str, str]:
 
 
 # Raise when the way answers are drafted changes, so packets not yet approved are rebuilt.
-ANSWERS_VERSION = 4
+ANSWERS_VERSION = 5
 
 
 def bank_hash(bank: dict) -> str:
