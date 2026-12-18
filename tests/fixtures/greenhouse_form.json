@@ -1,0 +1,327 @@
+{
+ "questions": [
+  {
+   "label": "First Name",
+   "required": true,
+   "fields": [
+    {
+     "name": "first_name",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Last Name",
+   "required": true,
+   "fields": [
+    {
+     "name": "last_name",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Preferred First Name",
+   "required": false,
+   "fields": [
+    {
+     "name": "preferred_name",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Email",
+   "required": true,
+   "fields": [
+    {
+     "name": "email",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Phone",
+   "required": true,
+   "fields": [
+    {
+     "name": "phone",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Resume/CV",
+   "required": true,
+   "fields": [
+    {
+     "name": "resume",
+     "type": "input_file",
+     "values": []
+    },
+    {
+     "name": "resume_text",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Cover Letter",
+   "required": false,
+   "fields": [
+    {
+     "name": "cover_letter",
+     "type": "input_file",
+     "values": []
+    },
+    {
+     "name": "cover_letter_text",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "LinkedIn Profile",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_19772329004",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Github/Gitlab Profile URL\n",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_19772328004",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Website",
+   "required": false,
+   "fields": [
+    {
+     "name": "question_19379207008",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "What languages are you fluent in?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_19772326004",
+     "type": "textarea",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Are you based in APAC (+-3 hours from Singapore)",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_19772327004",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Yes",
+       "value": 1
+      },
+      {
+       "label": "No",
+       "value": 0
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "Will you now or in the future require visa sponsorship to work in the country where you or this position is based?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_19772332004",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Which of the following best describes your working rights?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_19255787008",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Singapore Citizen or Permanent Resident",
+       "value": 1
+      },
+      {
+       "label": "I require employer sponsorship in Singapore",
+       "value": 2
+      },
+      {
+       "label": "I require employer sponsorship in USA",
+       "value": 3
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "Where are you currently based?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_19255788008",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "Sydney, NSW, Australia",
+       "value": 1
+      },
+      {
+       "label": "Singapore",
+       "value": 2
+      },
+      {
+       "label": "I'm not based in any of these locations above",
+       "value": 3
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "label": "What are your salary expectations?",
+   "required": true,
+   "fields": [
+    {
+     "name": "question_20871752004",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Privacy",
+   "required": true,
+   "description": "<p>By submitting this form, you agree to the Privacy Policy.</p>",
+   "fields": [
+    {
+     "name": "question_20871757004",
+     "type": "multi_value_single_select",
+     "values": [
+      {
+       "label": "I agree",
+       "value": 1
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "location_questions": [
+  {
+   "label": "Longitude",
+   "required": true,
+   "fields": [
+    {
+     "name": "longitude",
+     "type": "input_hidden",
+     "values": []
+    }
+   ]
+  },
+  {
+   "label": "Location",
+   "required": true,
+   "fields": [
+    {
+     "name": "location",
+     "type": "input_text",
+     "values": []
+    }
+   ]
+  }
+ ],
+ "compliance": [
+  {
+   "type": "eeoc",
+   "questions": [
+    {
+     "required": false,
+     "label": "VeteranStatus",
+     "fields": [
+      {
+       "name": "veteran_status",
+       "type": "multi_value_single_select",
+       "values": [
+        {
+         "label": "I don't wish to answer",
+         "value": "3"
+        },
+        {
+         "label": "I identify as one or more of the classifications of a protected veteran",
+         "value": "2"
+        },
+        {
+         "label": "I am not a protected veteran",
+         "value": "1"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "type": "eeoc",
+   "questions": [
+    {
+     "required": false,
+     "label": "Gender",
+     "fields": [
+      {
+       "name": "gender",
+       "type": "multi_value_single_select",
+       "values": [
+        {
+         "label": "Decline To Self Identify",
+         "value": "3"
+        },
+        {
+         "label": "Female",
+         "value": "2"
+        },
+        {
+         "label": "Male",
+         "value": "1"
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "demographic_questions": null
+}

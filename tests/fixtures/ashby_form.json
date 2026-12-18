@@ -1,0 +1,155 @@
+{
+ "data": {
+  "jobPosting": {
+   "id": "e9261541",
+   "title": "Senior Software Developer",
+   "applicationForm": {
+    "id": "f",
+    "sections": [
+     {
+      "title": null,
+      "fieldEntries": [
+       {
+        "id": "a",
+        "field": {
+         "path": "_systemfield_name",
+         "title": "Name",
+         "type": "String"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "b",
+        "field": {
+         "path": "_systemfield_email",
+         "title": "Email",
+         "type": "Email"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "c",
+        "field": {
+         "path": "_systemfield_resume",
+         "title": "Resume",
+         "type": "File"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "d",
+        "field": {
+         "path": "d78fc29a",
+         "title": "Phone Number",
+         "type": "Phone"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "e",
+        "field": {
+         "path": "b09061f3",
+         "title": "LinkedIn Profile",
+         "type": "Url"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "f",
+        "field": {
+         "path": "543134d0",
+         "title": "Why Wealthsimple?",
+         "type": "LongText"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "g",
+        "field": {
+         "path": "09d2b073",
+         "title": "At Wealthsimple, we deeply value diversity, equity, inclusion and belonging. This is optional, however if you feel comfortable, what are your pronouns?",
+         "type": "String"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "h",
+        "field": {
+         "path": "_systemfield_recording_consent",
+         "title": "Interview Recording Consent",
+         "type": "ValueSelect",
+         "selectableValues": [
+          {
+           "label": "Yes, I consent to be recorded",
+           "value": "CanRecord"
+          },
+          {
+           "label": "Opt out of recording",
+           "value": "DoNotRecord"
+          }
+         ]
+        },
+        "isRequired": true,
+        "descriptionHtml": "<p>We use an AI Notetaker.</p>",
+        "isHidden": null
+       },
+       {
+        "id": "x",
+        "field": {
+         "path": "hidden1",
+         "title": "Internal",
+         "type": "String"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": true
+       }
+      ]
+     },
+     {
+      "title": null,
+      "fieldEntries": [
+       {
+        "id": "i",
+        "field": {
+         "path": "e2a73ff7",
+         "title": "Are you legally eligible to work in Canada?",
+         "type": "Boolean"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "j",
+        "field": {
+         "path": "2f76a575",
+         "title": "What is the location where you permanently reside?",
+         "type": "Location"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       }
+      ]
+     }
+    ]
+   },
+   "surveyForms": []
+  }
+ }
+}

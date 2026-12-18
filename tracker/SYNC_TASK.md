@@ -35,8 +35,10 @@ C. Employer replies in Gmail (skip this part if no Gmail tools are available)
    Match it to one job id by company and role; if a company has several applied roles and the email names none that fits, skip it. Never reply to, label, archive or change any email. If nothing matches, go on quietly.
 7. If any outcomes were found: write [{"id","status"}...] to /tmp/out.json and run `python -m jobagent.tracker outcomes /tmp/out.json` (sets the status column in data/jobs.csv or data/archive/applied.csv). For each, db_get "outcomes/<id>" and, unless it exists with a later date, db_write set "outcomes/<id>" (ifVersion if it exists) to {"id", "company", "role", "status", "date": email date ISO, "subject": email subject, "mail": the thread's viewUrl, "applied_on": from step 5}.
 
+7b. `python -m jobagent.tracker silent` marks applications with no reply 30 days after they were archived as `no_response`, which counts as a rejection (run it after step 7, so a reply found today wins). Add the number it changed to the commit message.
+
 D. Push
-8. If /home/claude/data/data changed: commit with message "Tracker sync: N marks, M email outcomes" and push with `git -c push.negotiate=true push origin HEAD:main`. If the push is rejected (the tailoring workflow also commits to main): `git fetch --depth=50 origin main && git reset --hard origin/main`, re-run the step 3 and step 7 commands, commit and push again. Never merge the CSVs by hand.
+8. If /home/claude/data/data changed: commit with message "Tracker sync: N marks, M email outcomes, K no response" and push with `git -c push.negotiate=true push origin HEAD:main`. If the push is rejected (the tailoring workflow also commits to main): `git fetch --depth=50 origin main && git reset --hard origin/main`, re-run the step 3, step 7 and step 7b commands, commit and push again. Never merge the CSVs by hand.
 
 E. Page data
 9. `python -m jobagent.tracker snapshot /tmp/snap.json`; it prints the hash. db_get "snapshots/<hash>"; if missing, db_write set "snapshots/<hash>" with the full JSON object from /tmp/snap.json as data, unchanged. Then db_list "snapshots" and delete all but the newest two by synced_at (ifVersion from the listing).

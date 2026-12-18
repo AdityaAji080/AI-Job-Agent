@@ -1,0 +1,215 @@
+"""Application packets: every question of a job's form with its proposed answer.
+
+A packet is written to data/packets/<job id>.json in the private data repo, one per job
+in jobs.csv that is not yet applied to and whose CV is ready. Its `status` says what
+happens next:
+
+  review       every required question is answered; you approve it on the tracker page
+  needs_you    some required question has no grounded answer (listed under `open`)
+  by_hand      the portal isn't covered, or its form couldn't be read (see `problems`)
+
+Nothing in a packet is ever sent without your approval.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .. import config, postings, store, tracker
+from ..ats.base import make_client
+from ..registry import Registry
+from . import draft
+from .answers import SKIP, Answer, Missing, answer_by_rule, is_salary, load_bank
+from .forms import Field, Form, FormError, locate, read_form
+
+REVIEW, NEEDS_YOU, BY_HAND = "review", "needs_you", "by_hand"
+VERSION = 1
+
+
+def packets_dir() -> Path:
+    return config.DATA_DIR / "packets"
+
+
+def bank_path() -> Path:
+    return config.PROFILE_DIR / "answers.yaml"
+
+
+def path_for(url: str) -> Path:
+    return packets_dir() / f"{tracker.job_id(url)}.json"
+
+
+def _greenhouse_boards() -> dict[str, str]:
+    return {e.company.lower(): e.slug for e in Registry.load().entries.values()
+            if e.ats == "greenhouse" and e.company}
+
+
+def bank_hash(bank: dict) -> str:
+    return hashlib.sha1(json.dumps(bank or {}, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
+def _stale(path: Path, current_bank: str) -> bool:
+    """A packet waiting on you is rebuilt once the answer bank changes."""
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    return old.get("status") == NEEDS_YOU and old.get("bank") != current_bank
+
+
+def candidates(rows: list[dict], current_bank: str = "") -> list[dict]:
+    """Jobs to prepare: not applied or skipped, CV ready, and no packet yet (or one
+    still waiting on answers the bank may now have)."""
+    out = []
+    for r in rows:
+        if (r.get("applied") or "").strip():
+            continue
+        if not (r.get("cv") or "").endswith(".pdf"):
+            continue
+        path = path_for(r["url"])
+        if path.exists() and not _stale(path, current_bank):
+            continue
+        out.append(r)
+    return out
+
+
+def build(job: dict, form: Form | None, answers: dict[str, Answer | tuple], problems: list[str],
+          bank: str = "") -> dict:
+    """The packet document for one job."""
+    fields, open_qs = [], []
+    for f in form.fields if form else []:
+        got = answers.get(f.key)
+        entry = f.to_dict()
+        if isinstance(got, Answer):
+            entry["answer"] = got.to_dict()
+        else:
+            reason = got[1] if isinstance(got, tuple) else "no answer"
+            entry["answer"] = None
+            entry["why_open"] = reason
+            if f.required:
+                open_qs.append({"key": f.key, "label": f.label, "why": reason})
+        fields.append(entry)
+    if form is None or problems:
+        status = BY_HAND
+    elif open_qs:
+        status = NEEDS_YOU
+    else:
+        status = REVIEW
+    return {
+        "version": VERSION, "id": tracker.job_id(job["url"]),
+        "company": job.get("company", ""), "role": job.get("role", ""), "market": job.get("market", ""),
+        "url": job["url"], "portal": form.portal if form else "", "apply_url": form.apply_url if form else "",
+        "captcha": bool(form and form.captcha),
+        "files": {"cv": job.get("cv", ""), "cover_letter": job.get("cover_letter", "")},
+        "status": status, "open": open_qs, "problems": problems, "fields": fields,
+        "bank": bank, "prepared_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+
+
+def answer_form(form: Form, job: dict, source: dict, bank: dict, client=None) -> tuple[dict, list[dict]]:
+    """Rules first; the model only for what the rules leave open."""
+    ctx = {"bank": bank, "source": source, "market": job.get("market", ""),
+           "cv": job.get("cv", ""), "letter": (job.get("cover_letter") or "") if
+           str(job.get("cover_letter", "")).endswith(".pdf") else ""}
+    answers: dict[str, Answer | tuple] = {}
+    rest: list[Field] = []
+    for f in form.fields:
+        a = answer_by_rule(f, ctx)
+        if isinstance(a, Missing):
+            answers[f.key] = (None, a.reason) if f.required else Answer("", SKIP, note=a.reason)
+        elif a is not None:
+            answers[f.key] = a
+        elif f.group == "eeo":
+            # Self-identification is the bank's alone, never the model's.
+            answers[f.key] = Answer("", SKIP, note="not in the bank") if not f.required \
+                else (None, "self-identification answer missing from the bank")
+        elif f.required or is_salary(f) or f.kind == "long_text":
+            rest.append(f)
+        else:
+            answers[f.key] = Answer("", SKIP, note="optional; left blank")
+    usage: list[dict] = []
+    if rest:
+        if client is None:
+            for f in rest:
+                answers[f.key] = (None, "needs a written answer (model not run)")
+        else:
+            saved = postings.load(job["url"]) or {"text": ""}
+            posting = {"url": job["url"], "company": job.get("company", ""), "role": job.get("role", ""),
+                       "market": job.get("market", ""), "text": saved["text"]}
+            drafted, usage = draft.answer(client, source, bank, posting, rest)
+            for f in rest:
+                got = drafted.get(f.key)
+                if isinstance(got, tuple) and got[0] is not None:
+                    got = got[0]
+                elif isinstance(got, tuple):
+                    got = (None, got[1])
+                # A blank optional long answer is fine: leave it out rather than ask.
+                if not isinstance(got, Answer) and not f.required:
+                    got = Answer("", SKIP, note=got[1] if isinstance(got, tuple) else "")
+                answers[f.key] = got
+    return answers, usage
+
+
+async def _read_forms(jobs: list[dict]) -> dict[str, Form | str]:
+    boards = _greenhouse_boards()
+    out: dict[str, Form | str] = {}
+    async with make_client() as http:
+        async def one(job):
+            t = locate(job["url"], boards, job.get("company", ""))
+            if t is None:
+                out[job["url"]] = "portal not covered: apply by hand"
+                return
+            try:
+                out[job["url"]] = await read_form(http, t)
+            except FormError as e:
+                out[job["url"]] = str(e)
+        await asyncio.gather(*(one(j) for j in jobs))
+    return out
+
+
+def save(packet: dict) -> Path:
+    path = packets_dir() / f"{packet['id']}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(packet, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
+def prepare(client=None, max_jobs: int = 20, log=print) -> dict:
+    """Write packets for jobs that need one. Returns counts by status.
+
+    Logs name only companies and counts: Actions logs of a public repo are public.
+    """
+    from ..cv.content import load_source
+    source = load_source(config.CV_SOURCE_PATH)
+    bank = load_bank(bank_path())
+    if not bank:
+        log(f"No answer bank at {bank_path().relative_to(config.HOME)}: every bank question will be left open.")
+    current = bank_hash(bank)
+    jobs = candidates(store.read_jobs(), current)[:max_jobs]
+    forms = asyncio.run(_read_forms(jobs)) if jobs else {}
+    counts = {REVIEW: 0, NEEDS_YOU: 0, BY_HAND: 0}
+    usage: list[dict] = []
+    for job in jobs:
+        form = forms.get(job["url"])
+        if isinstance(form, Form):
+            try:
+                answers, u = answer_form(form, job, source, bank, client)
+                usage += u
+                packet = build(job, form, answers, [], current)
+            except Exception as e:  # a model failure leaves the job for the next run
+                log(f"  {job.get('company')}: answers not drafted ({type(e).__name__}); will retry")
+                continue
+        elif form and form.startswith("portal not covered"):
+            packet = build(job, None, {}, [form], current)
+        else:
+            # Network trouble or a closed posting: try again on the next run.
+            log(f"  {job.get('company')}: form not read ({(form or '')[:80]}); will retry")
+            continue
+        save(packet)
+        counts[packet["status"]] += 1
+        log(f"  {job.get('company')}: {packet['status']}")
+    from ..cv import llm
+    counts["usd"] = round(llm.cost(usage), 3)
+    return counts

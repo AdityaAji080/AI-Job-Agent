@@ -131,6 +131,16 @@ jobs:
           COVER_LETTERS: ${{ vars.COVER_LETTERS || 'when_required' }}
         run: python -m jobagent.cv batch --max "$MAX_TAILOR" --deadline-minutes 300
 
+      # Application packets (optional): each ready job's form, answered from
+      # profile/answers.yaml and the CV source, waiting for your approval. Runs only when
+      # the answer bank exists; the log names companies and counts, never answers.
+      - name: Prepare application packets
+        if: always() && hashFiles('private/profile/answers.yaml') != ''
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python -m jobagent.apply prepare --max "${{ vars.MAX_PACKETS || '20' }}"
+
       - name: Save to the data repository
         if: always()
         working-directory: private

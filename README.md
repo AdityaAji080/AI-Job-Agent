@@ -111,9 +111,10 @@ jobagent/
   cv/             tailored CVs: model requests, batch runs, content rules, LaTeX template, PDF checks,
                   and evaluate.py (quality against cost across setups)
   tracker.py      sync with the optional Job tracker page (marks, email outcomes, snapshot)
+  apply/          application packets: forms read ahead, answered from the answer bank (optional)
 tracker/          the Job tracker page and the prompt for its scheduled sync task
 tests/            adapters, filters, dedup, the agent's tools, and CV tailoring (no network or API needed)
-example/profile/  sample CV source, criteria and fit keywords
+example/profile/  sample CV source, criteria, fit keywords and answer bank
 ```
 
 ## Setup
@@ -357,6 +358,9 @@ tailored CV and the fit notes, so you can work through them without pulling the 
   replies about jobs you applied to and records rejections, assessments, interview
   invites and offers in the `status` column (in `jobs.csv` or `archive/applied.csv`). It
   only reads mail; it never replies, labels or moves anything.
+- **No response**: an application with no reply 30 days after it was archived gets the
+  status `no_response`, counted as a rejection (`python -m jobagent.tracker silent`). A
+  reply found later still replaces it.
 - An "applied today" counter (`TRACKER_DAILY_GOAL`, default 6) and a **Sync** button that
   starts the task at once.
 
@@ -373,6 +377,33 @@ To set it up, ask Claude, in a session that can reach both repos:
 
 `python -m jobagent.tracker` holds the CSV side (stdlib only, tested in
 `tests/test_tracker.py`); jobs are keyed by the first 12 hex digits of the SHA-1 of their URL.
+
+## Application packets (optional, first step of automated applying)
+
+With `profile/answers.yaml` in the data repo (start from `example/profile/answers.yaml`),
+each search run ends by reading the application form of every job whose CV is ready and
+writing a packet of proposed answers to `data/packets/<job id>.json`. Nothing is submitted.
+
+- **Portals:** Greenhouse (including career pages that embed it with `?gh_jid=`), Ashby
+  and Lever, through the questions each publishes for its own apply page. Other jobs get
+  a `by_hand` packet.
+- **Where answers come from:** facts that must never vary (contact details, work
+  authorisation per market, notice period, consents, self-identification) from the
+  answer bank, word for word; name and links from `cv_source.yaml`; the tailored CV and
+  letter as uploads. What's left (free-text questions, salary expectations, odd
+  dropdowns) goes to one model request per job, which must answer from the bank and CV
+  source only. A choice must be one of the form's options; a written answer may use only
+  numbers from the CV source or bank; salary is labelled an estimate.
+- **What it never does:** guess. A bank entry left `null` means "ask me": a required
+  question that needs it leaves the packet `needs_you` (listed under `open`), and the
+  packet is rebuilt once the bank changes. Self-identification questions never reach
+  the model.
+- **Status:** `review` (all required questions answered; work authorisation, legal,
+  salary, consent and written answers flagged for review), `needs_you`, or `by_hand`.
+
+`python -m jobagent.apply prepare [--max N] [--no-model]` runs it by hand. Repository
+variable `MAX_PACKETS` (default 20) caps packets per run. Tests in `tests/test_apply.py`
+use forms recorded from each portal.
 
 ## Measuring CV quality against cost
 
