@@ -7,9 +7,6 @@ name: Dry-run the application runner
 # artifacts, since they hold your answers.
 
 on:
-  push:   # TEMP while building the runner: dry-run on each change to it
-    branches: ["claude/project-thread-y5zuug"]
-    paths: ["jobagent/apply/runner.py", ".github/workflows/runner-dry.yml"]
   workflow_dispatch:
     inputs:
       max:
@@ -18,6 +15,10 @@ on:
       job:
         description: "Only this job id (optional)"
         default: ""
+      html:
+        description: "Also save each page's HTML (to fix the runner)"
+        type: boolean
+        default: false
 
 concurrency:
   group: job-agent
@@ -44,7 +45,7 @@ jobs:
       - name: Dry run (nothing is submitted)
         env:
           JOB: ${{ inputs.job }}
-        run: python -m jobagent.apply run --dry-run-only --keep-html --max "${{ inputs.max || '30' }}" ${JOB:+--job "$JOB"}
+        run: python -m jobagent.apply run --dry-run-only ${{ inputs.html && '--keep-html' || '' }} --max "${{ inputs.max }}" ${JOB:+--job "$JOB"}
 
       - name: Save results to the data repository
         if: always()
