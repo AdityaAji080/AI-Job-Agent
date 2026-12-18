@@ -28,8 +28,13 @@ const PAGES = {
     {id:"extension", label:"Phone Extension", type:"text", req:false},
   ],
   "My Experience": [
+    {id:"jobTitle", label:"Job Title", type:"text", req:true, prefill:"Machine Learning Engineer"},
+    {id:"companyName", label:"Company", type:"text", req:true, prefill:"Other Co Ltd"},
+    {id:"location", label:"Location", type:"text", req:false, prefill:"Somewhere"},
+    {id:"schoolName", label:"School or University", type:"text", req:true, prefill:"Data Science, Example University"},
+    {id:"degree", label:"Degree", type:"listbox", req:true, options:["(Bachelor's Degree (\u226516 years))","(Master's Degree (\u226518 years))","(Other)"]},
     {id:"resume", label:"Resume/CV", type:"file", req:true},
-    {id:"jobTitle", label:"Job Title", type:"text", req:false, prefill:"Machine Learning Engineer"},
+    {id:"linkedInAccount", label:"LinkedIn", type:"text", req:false, check:/^https:\/\/www\.linkedin\.com\/in\//, msg:"Invalid LinkedIn URL"},
   ],
   "Application Questions": [
     {id:"q1", label:"Are you legally authorized to work in Canada?", type:"listbox", req:true, options:["Yes","No"]},
@@ -56,7 +61,7 @@ function field(q){
   if (q.type==="textarea") ctl = `<textarea id="i-${q.id}">${v}</textarea>`;
   if (q.type==="file") ctl = `<input type="file" data-automation-id="file-upload-input-ref"><div data-automation-id="file-upload-item-name">${v}</div>`;
   if (q.type==="listbox") ctl = `<button type="button" aria-haspopup="listbox" id="i-${q.id}" data-q="${q.id}">${v||"Select One"}</button>`;
-  if (q.type==="prompt") ctl = `<div data-automation-id="multiselectInputContainer"><input data-uxi-widget-type="selectinput" data-q="${q.id}">${v?`<div data-automation-id="selectedItem">${v}</div>`:""}</div>`;
+  if (q.type==="prompt") ctl = `<div data-automation-id="multiselectInputContainer"><input data-uxi-widget-type="selectinput" data-q="${q.id}">${v?`<div role="option" data-automation-id="selectedItem"><p data-automation-id="promptOption">${v}</p><span data-automation-id="DELETE_charm">x</span></div>`:""}</div>`;
   if (q.type==="radio") ctl = `<fieldset><legend>${q.label}${q.req?" *":""}</legend>${q.options.map((o,k)=>`<input type="radio" name="${q.id}" id="r-${q.id}-${k}" value="${k}" ${v===o?"checked":""}><label for="r-${q.id}-${k}">${o}</label>`).join("")}</fieldset>`;
   if (q.type==="checkbox") ctl = `<input type="checkbox" id="i-${q.id}" ${v==="Yes"?"checked":""}><label for="i-${q.id}">${q.own}</label>`;
   return `<div data-automation-id="formField-${q.id}">${q.type==="radio"?"":lab}${ctl}<div class="err"></div></div>`;
@@ -128,7 +133,7 @@ function render(){
     app.querySelector("[data-automation-id=click_filter]").onclick = () => { S.view="done"; render(); };
     return;
   }
-  app.innerHTML = `${progress()}<div>${questions(name).map(field).join("")}</div>${button("pageFooterNextButton","Save and Continue")}`;
+  app.innerHTML = `${progress()}${name==="My Information"&&S.answers["legalName--firstName"]?'<div data-automation-id="inputAlert">Alert: Verify that the field First Name is correctly capitalized</div>':""}<div>${questions(name).map(field).join("")}</div>${button("pageFooterNextButton","Save and Continue")}`;
   for (const q of questions(name)) {
     const box = app.querySelector(`[data-automation-id="formField-${q.id}"]`);
     if (q.type==="text") box.querySelector("input").oninput = e => { S.answers[q.id] = e.target.value; save(); };
@@ -157,8 +162,10 @@ function render(){
   app.querySelector("[data-automation-id=click_filter]").onclick = () => {
     let bad = false;
     for (const q of questions(name)) {
-      if (q.req && !(S.answers[q.id] ?? q.prefill)) { bad = true;
-        app.querySelector(`[data-automation-id="formField-${q.id}"] .err`).outerHTML = `<div data-automation-id="errorMessage">${q.label} is required</div>`; }
+      const v = S.answers[q.id] ?? q.prefill;
+      const why = q.req && !v ? `${q.label} is required` : (v && q.check && !q.check.test(v) ? q.msg : "");
+      if (why) { bad = true;
+        app.querySelector(`[data-automation-id="formField-${q.id}"] .err`).outerHTML = `<div data-automation-id="errorMessage"><span>Error:</span> ${why}</div>`; }
     }
     if (!bad) { S.step += 1; S.loading = true; render(); }
   };
