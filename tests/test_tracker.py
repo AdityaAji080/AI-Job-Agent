@@ -191,3 +191,18 @@ def test_page_answers_are_learned_for_the_same_question(data):
     # An option the new form doesn't offer is not forced in.
     f = forms.Field("x", "Have you used Tailscale before?", kind=forms.SELECT, required=True, options=["Daily", "Never"])
     assert answers.answer_by_rule(f, ctx) is None
+
+
+def test_approvals_never_reopen_a_sent_application(tmp_path, monkeypatch):
+    import json as _json
+
+    from jobagent import tracker
+    d = tmp_path / "packets"
+    d.mkdir()
+    p = {"id": "x1", "status": "submitted", "fields": []}
+    (d / "x1.json").write_text(_json.dumps(p))
+    monkeypatch.setattr(tracker, "_packets_dir", lambda: d)
+    monkeypatch.setattr(tracker, "_learned_path", lambda: tmp_path / "learned.json")
+    out = tracker.apply_approvals([{"id": "x1", "decision": "approve", "packet_hash": tracker._packet_hash(p)}])
+    assert out["applied"] == [] and out["stale"][0]["why"] == "already sent"
+    assert _json.loads((d / "x1.json").read_text())["status"] == "submitted"
