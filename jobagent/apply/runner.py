@@ -33,11 +33,18 @@ from .forms import BOOLEAN, FILE, LOCATION, LONG_TEXT, MULTI, SELECT, TEXT  # no
 from .packet import APPROVED, packets_dir
 
 SUBMITTED, FILLED, STOPPED, FAILED = "submitted", "filled", "stopped", "failed"
-PORTALS = ("greenhouse", "ashby", "lever")
+# Lever forms turn every automatic submit down ("There was an error verifying your
+# application"), so Lever jobs are applied to by hand, in your own browser.
+PORTALS = ("greenhouse", "ashby")
+REFUSED_NOTE = "the site's verification turned the automatic submit down: apply in your own browser"
 
 # What the page says once an application went through.
 CONFIRMED = re.compile(r"thank(s| you) for (your )?appl|application (has been |was )?(received|submitted)|"
-                       r"we.?ve received your application|successfully submitted|application submitted", re.I)
+                       r"we.?ve received your application|successfully submitted|application submitted|"
+                       r"application (is |was )?(complete|sent)|thank(s| you) for (submitting|your submission)", re.I)
+# The site turned the automatic submit down (Ashby's verification check): nothing was sent.
+REFUSED = re.compile(r"error verifying your application|couldn.?t verify (that )?you|verification failed", re.I)
+SUCCESS_BLOCKS = "[class*='application-form-success'], [class*='success-container'], [data-testid*='success' i]"
 CAPTCHA_FRAMES = "iframe[src*='hcaptcha'], iframe[src*='recaptcha/api2/bframe'], iframe[src*='recaptcha/enterprise/bframe'], iframe[title*='challenge' i]"
 
 
@@ -63,6 +70,7 @@ class RunResult:
     problems: list[str] = field(default_factory=list)
     fields: list[FieldResult] = field(default_factory=list)
     screenshot: str = ""
+    pressed_submit: bool = False    # Submit was pressed: it may have gone through unconfirmed
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -285,6 +293,14 @@ class Page:
         if c is None:
             return "field not found on the page"
         values = [str(v) for v in value] if isinstance(value, list) else [str(value)]
+        if re.search(r"linked\s*in", f.get("label", ""), re.I) and not f.get("required"):
+            # An optional LinkedIn question can be a "connect your LinkedIn" box: never click
+            # it (it opens LinkedIn's sign-in); type the profile only where there's a plain box.
+            box = c.locator("input[type=text], input[type=url], input:not([type])")
+            if not box.count() or not box.first.is_editable():
+                return "optional LinkedIn box with nowhere to type: left alone"
+            box.first.fill(values[0])
+            return ""
         if kind == FILE:
             inp = c.locator("input[type=file]")
             if not inp.count():
@@ -513,7 +529,11 @@ class Page:
     # ------------------------------------------------------------ the page
 
     def captcha_showing(self) -> bool:
-        for fr in self.page.locator(CAPTCHA_FRAMES).all():
+        try:
+            frames = self.page.locator(CAPTCHA_FRAMES).all()
+        except Exception:  # noqa: BLE001  (the page is navigating after Submit)
+            return False
+        for fr in frames:
             try:
                 if fr.is_visible():
                     box = fr.bounding_box()
@@ -524,8 +544,27 @@ class Page:
         return False
 
     def confirmed(self) -> bool:
+        """The site's own confirmation: its wording, or a success block Ashby shows in place of
+        the form. A tab the form opened counts too (some sites show the thank-you page in one);
+        other jobs' tabs left open for you don't."""
+        pages = [self.page]
         try:
-            return bool(CONFIRMED.search(self.page.inner_text("body")))
+            pages += [pg for pg in self.page.context.pages if pg is not self.page and pg.opener() == self.page]
+        except Exception:  # noqa: BLE001
+            pass
+        for pg in pages:
+            try:
+                if pg.locator(SUCCESS_BLOCKS).count():
+                    return True
+                if CONFIRMED.search(pg.inner_text("body")):
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
+
+    def refused(self) -> bool:
+        try:
+            return bool(REFUSED.search(self.page.inner_text("body")))
         except Exception:  # noqa: BLE001
             return False
 
@@ -613,6 +652,7 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
     if not _open(page, p):
         res.problems.append("the form didn't load")
         return res
+    page.set_default_timeout(10000)     # a field that won't take an answer costs 10 s, not 30
     form = Page(page, p.get("portal", ""))
     fields = [f for f in p.get("fields") or [] if wanted_value(f) is not None]
     for f in fields:
@@ -676,12 +716,28 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
         res.problems.append("no submit button found")
         res.status = STOPPED
         return res
-    button.click()
+    try:
+        button.click(timeout=10000)
+    except Exception as e:  # noqa: BLE001  (something covers the button)
+        res.problems.append(f"couldn't press Submit ({type(e).__name__})")
+        res.status = STOPPED
+        return _hand_over(page, form, res, wait_for_you, log)
+    res.pressed_submit = True
     deadline = time.time() + 40
     while time.time() < deadline:
-        page.wait_for_timeout(1000)
+        try:
+            page.wait_for_timeout(1000)
+        except Exception:  # noqa: BLE001  (the window was closed)
+            res.problems.append("the window closed before a confirmation showed")
+            res.status = STOPPED
+            return res
         if form.confirmed():
             res.status = SUBMITTED
+            return res
+        if form.refused():
+            res.pressed_submit = False      # the site says it didn't take it
+            res.problems.append(REFUSED_NOTE)
+            res.status = STOPPED
             return res
         if form.captcha_showing():
             res.problems.append("captcha after submit")
@@ -720,12 +776,26 @@ def record(p: dict, res: RunResult) -> None:
     (out / f"{res.id}.json").write_text(json.dumps(res.to_dict(), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     p["run"] = {"status": res.status, "at": res.at, "submit": res.submit, "problems": res.problems,
                 "screenshot": res.screenshot}
+    path = packets_dir() / f"{res.id}.json"
+    try:
+        if json.loads(path.read_text(encoding="utf-8")).get("status") == SUBMITTED:
+            p["status"] = SUBMITTED     # marked sent meanwhile (by you, or another run): keep it
+    except Exception:  # noqa: BLE001
+        pass
+    if REFUSED_NOTE in res.problems and p.get("status") != SUBMITTED:
+        p["status"] = "by_hand"
+        p["problems"] = [*(p.get("problems") or []), REFUSED_NOTE]
+    if res.pressed_submit and res.status != SUBMITTED and p.get("status") != SUBMITTED:
+        # It may have gone through without the runner seeing it: never send it a second time.
+        p["status"] = "by_hand"
+        p["problems"] = [*(p.get("problems") or []),
+                         "Submit was pressed but no confirmation was seen: check your email before applying again"]
     if res.status == SUBMITTED:
         p["status"] = SUBMITTED
         p["submitted_at"] = res.at
         from .. import tracker
         tracker.apply_marks([{"id": res.id, "applied": "yes"}])
-    (packets_dir() / f"{res.id}.json").write_text(json.dumps(p, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(p, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def _browser(pw, headless: bool, profile_dir: Path | None, log=print):
@@ -760,14 +830,33 @@ def run(submit: bool = False, max_jobs: int = 10, only: list[str] | None = None,
     with sync_playwright() as pw:
         ctx = _browser(pw, headless, profile_dir, log)
         for p in jobs:
-            page = ctx.new_page()
-            res = run_one(page, p, submit, shots, wait_for_you if not headless else 0, log, keep_html)
+            try:
+                page = ctx.new_page()
+            except Exception:  # noqa: BLE001  (the browser window was closed: open it again)
+                ctx = _browser(pw, headless, profile_dir, log)
+                page = ctx.new_page()
+            try:
+                res = run_one(page, p, submit, shots, wait_for_you if not headless else 0, log, keep_html)
+            except Exception as e:  # noqa: BLE001  one job's error must not end the run
+                res = RunResult(id=p["id"], company=p.get("company", ""), role=p.get("role", ""), status=FAILED,
+                                at=now(), submit=submit, url=p.get("apply_url", ""))
+                msg = (str(e).strip().splitlines() or [""])[0][:160]
+                res.problems.append(f"runner error: {type(e).__name__}: {msg}")
+                shot = shots / f"{p['id']}.png"
+                if shot.exists():
+                    res.screenshot = str(shot.relative_to(config.DATA_DIR)).replace("\\", "/")
             record(p, res)
             counts[res.status] += 1
             log(f"  {res.company}: {res.status}" + (f" ({'; '.join(res.problems)[:160]})" if res.problems else ""))
             if res.status != STOPPED or headless:
-                page.close()
+                try:
+                    page.close()
+                except Exception:  # noqa: BLE001
+                    pass
             time.sleep(2)
-        ctx.close()
+        try:
+            ctx.close()
+        except Exception:  # noqa: BLE001
+            pass
     log(", ".join(f"{v} {k}" for k, v in counts.items() if v) or "no results")
     return counts

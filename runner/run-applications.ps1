@@ -17,6 +17,18 @@ $code = Join-Path $root "code"
 $data = Join-Path $root "data"
 $log = Join-Path $root ("runner-" + (Get-Date -Format "yyyy-MM-dd") + ".log")
 
+# One run at a time: a second Apply now while one is running would send the same jobs twice.
+$lock = Join-Path $root "run.lock"
+if (Test-Path $lock) {
+  $other = Get-Content $lock -ErrorAction SilentlyContinue
+  if ($other -and (Get-Process -Id $other -ErrorAction SilentlyContinue)) {
+    Write-Output "Another run is still going (process $other). Not starting a second one."
+    exit 2
+  }
+}
+Set-Content -Path $lock -Value $PID
+try {
+
 git -C $code pull --ff-only --quiet
 git -C $data pull --rebase --quiet
 
@@ -32,7 +44,8 @@ $cli = @("-m", "jobagent.apply", "run", "--show", "--wait", $WaitMinutes, "--max
 if ($Submit) { $cli += "--submit" }
 foreach ($j in $Job) { $cli += @("--job", $j) }
 Push-Location $code
-try { & $py @cli | Tee-Object -FilePath $log -Append } finally { Pop-Location }
+# 2>&1: errors go to the log too
+try { & $py @cli 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log -Append } finally { Pop-Location }
 
 git -C $data add data/runs data/packets data/jobs.csv
 if (Test-Path (Join-Path $data "data\learned_answers.json")) { git -C $data add data/learned_answers.json }
@@ -43,3 +56,5 @@ if ($LASTEXITCODE -ne 0) {
   git -C $data pull --rebase --quiet
   git -C $data push --quiet
 }
+
+} finally { Remove-Item $lock -ErrorAction SilentlyContinue }
