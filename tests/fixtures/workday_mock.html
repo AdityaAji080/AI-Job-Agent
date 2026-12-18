@@ -9,7 +9,7 @@
 <script>
 const S = JSON.parse(sessionStorage.getItem("wd") || '{"view":"job","accounts":{},"answers":{},"step":0}');
 const save = () => sessionStorage.setItem("wd", JSON.stringify(S));
-const STEPS = ["Create Account/Sign In", "My Information", "My Experience", "Application Questions", "Voluntary Disclosures", "Review"];
+const STEPS = ["Create Account/Sign In", "Autofill with Resume", "My Information", "My Experience", "Application Questions", "Voluntary Disclosures", "Review"];
 const PAGES = {
   "My Information": [
     {id:"source", label:"How Did You Hear About Us?", type:"prompt", req:true, options:["Company Careers Page","LinkedIn","Referral"]},
@@ -70,7 +70,7 @@ function render(){
     app.querySelector("[data-automation-id=adventureButton]").onclick = e => { e.preventDefault();
       app.appendChild(el(`<div data-automation-id="wd-popup-frame"><a data-automation-id="autofillWithResume" href="#">Autofill with Resume</a><a data-automation-id="applyManually" href="#">Apply Manually</a></div>`));
       for (const c of ["autofillWithResume", "applyManually"])
-        app.querySelector(`[data-automation-id=${c}]`).onclick = ev => { ev.preventDefault(); S.view="create"; render(); };
+        app.querySelector(`[data-automation-id=${c}]`).onclick = ev => { ev.preventDefault(); S.view="create"; S.autofill = c === "autofillWithResume"; render(); };
     };
     return;
   }
@@ -95,7 +95,7 @@ function render(){
         if (S.accounts[em]) return msg("An account with this email address already exists.");
         S.accounts[em] = pw;
       } else if (S.accounts[em] !== pw) return msg("Wrong email address or password.");
-      S.view = "page"; S.step = 1; render();
+      S.view = "page"; S.step = S.autofill ? 1 : 2; S.loading = true; render();
     };
     app.querySelector("[data-automation-id=click_filter]").onclick = go;
     (app.querySelector("[data-automation-id=signInLink]")||{}).onclick = () => { S.view="signin"; render(); };
@@ -103,6 +103,18 @@ function render(){
     return;
   }
   const name = STEPS[S.step];
+  if (S.loading) {
+    // like BMO: the progress bar moves first, the page comes a moment later
+    app.innerHTML = `${progress()}<div data-automation-id="applyFlowLoadingPage">Loading</div>`;
+    setTimeout(() => { S.loading = false; render(); }, 1500);
+    return;
+  }
+  if (name==="Autofill with Resume") {
+    app.innerHTML = `${progress()}<div data-automation-id="applyFlowAutoFillPage"><div data-automation-id="resumeUpload"><input type="file" data-automation-id="file-upload-input-ref"><div data-automation-id="file-upload-item-name">${S.resume||""}</div></div></div>${button("pageFooterNextButton","Continue")}`;
+    app.querySelector("input[type=file]").onchange = e => { S.resume = e.target.files[0].name; S.answers.jobTitle = "Machine Learning Engineer"; render(); };
+    app.querySelector("[data-automation-id=click_filter]").onclick = () => { if (S.resume) { S.step += 1; S.loading = true; render(); } };
+    return;
+  }
   if (name==="Review") {
     app.innerHTML = `${progress()}<h3>Review</h3><pre>${JSON.stringify(S.answers)}</pre>${button("pageFooterNextButton","Submit")}`;
     app.querySelector("[data-automation-id=click_filter]").onclick = () => { S.view="done"; render(); };
@@ -138,7 +150,7 @@ function render(){
       if (q.req && !(S.answers[q.id] ?? q.prefill)) { bad = true;
         app.querySelector(`[data-automation-id="formField-${q.id}"] .err`).outerHTML = `<div data-automation-id="errorMessage">${q.label} is required</div>`; }
     }
-    if (!bad) { S.step += 1; render(); }
+    if (!bad) { S.step += 1; S.loading = true; render(); }
   };
 }
 render();

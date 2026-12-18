@@ -244,7 +244,8 @@ READ_JS = r"""
   })();
   const blocks = Array.from(document.querySelectorAll('[data-automation-id^="formField-"]'))
     .filter(b => vis(b) && !b.querySelector('[data-automation-id^="formField-"]'))
-    .filter(b => !b.querySelector('[data-automation-id=beecatcher]'));
+    .filter(b => !b.querySelector('[data-automation-id=beecatcher], [data-automation-id=createAccountCheckbox]'))
+    .filter(b => !b.closest('[data-automation-id=signInFormo], [data-automation-id=signInContent]'));
   const seen = {};
   const out = [];
   for (const b of blocks) {
@@ -586,6 +587,63 @@ class Workday:
                 return loc.first
         return None
 
+    LOADING = "[data-automation-id=applyFlowLoadingPage]"
+    QUESTIONS = "[data-automation-id^='formField-']:not([data-automation-id='formField-'])"
+    UPLOAD_PAGE = "[data-automation-id=applyFlowAutoFillPage], [data-automation-id=resumeUpload]"
+
+    def loading(self) -> bool:
+        loc = self.page.locator(self.LOADING)
+        try:
+            return loc.count() > 0 and loc.first.is_visible()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def ready(self) -> bool:
+        """The page's own content is showing: Workday moves the progress bar before the
+        page under it has loaded (seen on BMO's My Information)."""
+        if self.loading():
+            return False
+        if REVIEW_STEP.match(self.step()):
+            return True
+        if self.page.locator(self.QUESTIONS).locator("visible=true").count():
+            return True
+        return self.upload_page()
+
+    def upload_page(self) -> bool:
+        """The "Autofill with Resume" page: one upload, no questions."""
+        loc = self.page.locator(self.UPLOAD_PAGE)
+        try:
+            return loc.count() > 0 and loc.first.is_visible() and \
+                not self.page.locator(self.QUESTIONS).locator("visible=true").count()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def wait_ready(self, seconds: int = 25) -> bool:
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if self.ready():
+                self.page.wait_for_timeout(800)     # the page fills in its saved values
+                return True
+            self.page.wait_for_timeout(500)
+        return False
+
+    def upload_resume(self, path: Path) -> str:
+        """Put the CV in on the "Autofill with Resume" page; Workday reads it into the next pages."""
+        inp = self.page.locator(f"{self.UPLOAD_PAGE.split(',')[0]} input[type=file], "
+                                "[data-automation-id=resumeUpload] input[type=file], "
+                                "input[type=file][data-automation-id=file-upload-input-ref]")
+        if not inp.count():
+            return "no upload box on the resume page"
+        if not path.exists():
+            return f"file missing: {path.name}"
+        inp.first.set_input_files(str(path))
+        deadline = time.time() + 30
+        self.page.wait_for_timeout(1500)
+        while time.time() < deadline and self.loading():
+            self.page.wait_for_timeout(500)
+        self.page.wait_for_timeout(1000)
+        return ""
+
     def next(self) -> list[str]:
         """Press Save and Continue / Next. Returns the page's error messages ([] if it moved on)."""
         before = self.step()
@@ -597,7 +655,7 @@ class Workday:
         while time.time() < deadline:
             self.page.wait_for_timeout(700)
             if self.step() != before:
-                self.settle(800)
+                self.wait_ready()
                 return []
             errs = self.errors()
             if errs:
@@ -697,6 +755,7 @@ def run_job(page, p: dict, submit: bool, mode: str, shots: Path, log=print, keep
     shots.mkdir(parents=True, exist_ok=True)
     complete = False
     for _ in range(12):
+        wd.wait_ready()
         step, fields = wd.read()
         if not step:
             res.problems.append("couldn't tell which Workday page this is")
@@ -709,6 +768,22 @@ def run_job(page, p: dict, submit: bool, mode: str, shots: Path, log=print, keep
                 pass
         if REVIEW_STEP.match(step):
             complete = True
+            break
+        if not fields and wd.upload_page():
+            from .runner import file_path
+            cv = (p.get("files") or {}).get("cv", "")
+            note = wd.upload_resume(file_path(cv)) if cv else "no tailored CV in the packet"
+            if note:
+                res.problems.append(f"'{step}': {note}")
+                break
+            errs = wd.next()
+            if errs:
+                res.problems.append(f"Workday wouldn't move on from '{step}': " + "; ".join(errs)[:200])
+                break
+            continue
+        if not fields:
+            # never press Next on a page whose questions weren't seen: it would only be refused
+            res.problems.append(f"no questions found on '{step}' (the page may not have loaded)")
             break
         for f in fields:
             f["group"] = group_of(step)
