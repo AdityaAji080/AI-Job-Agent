@@ -190,7 +190,7 @@ def save_password(email: str) -> None:
 # ---------------------------------------------------------------- answers for Workday's own wording
 
 def phone_parts(number: str) -> tuple[str, str]:
-    """("+1", "9024103264") from "+1 902-410-3264"."""
+    """("+1", "5550100100") from "+1 555-010-0100"."""
     m = re.match(r"\s*(\+\d{1,3})[\s-]*(.*)", str(number))
     if not m:
         return "", re.sub(r"\D", "", str(number))
