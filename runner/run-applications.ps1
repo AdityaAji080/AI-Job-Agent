@@ -29,7 +29,9 @@ if (Test-Path $lock) {
 Set-Content -Path $lock -Value $PID
 try {
 
-git -C $code pull --ff-only --quiet
+# Runs always use the merged code: a checkout left on a work branch would never get fixes.
+git -C $code fetch --quiet origin main
+git -C $code checkout --quiet -B main origin/main
 git -C $data pull --rebase --quiet
 
 $env:JOBAGENT_HOME = $data
