@@ -56,7 +56,7 @@ function field(q){
   if (q.type==="textarea") ctl = `<textarea id="i-${q.id}">${v}</textarea>`;
   if (q.type==="file") ctl = `<input type="file" data-automation-id="file-upload-input-ref"><div data-automation-id="file-upload-item-name">${v}</div>`;
   if (q.type==="listbox") ctl = `<button type="button" aria-haspopup="listbox" id="i-${q.id}" data-q="${q.id}">${v||"Select One"}</button>`;
-  if (q.type==="prompt") ctl = `<div data-automation-id="multiselectInputContainer"><input data-uxi-widget-type="selectinput" data-q="${q.id}">${v?`<div data-automation-id="selectedItem">${v}</div>`:""}</div>`;
+  if (q.type==="prompt") ctl = `<div data-automation-id="multiselectInputContainer"><input data-uxi-widget-type="selectinput" data-q="${q.id}">${v?`<div role="option" data-automation-id="selectedItem"><p data-automation-id="promptOption">${v}</p><span data-automation-id="DELETE_charm">x</span></div>`:""}</div>`;
   if (q.type==="radio") ctl = `<fieldset><legend>${q.label}${q.req?" *":""}</legend>${q.options.map((o,k)=>`<input type="radio" name="${q.id}" id="r-${q.id}-${k}" value="${k}" ${v===o?"checked":""}><label for="r-${q.id}-${k}">${o}</label>`).join("")}</fieldset>`;
   if (q.type==="checkbox") ctl = `<input type="checkbox" id="i-${q.id}" ${v==="Yes"?"checked":""}><label for="i-${q.id}">${q.own}</label>`;
   return `<div data-automation-id="formField-${q.id}">${q.type==="radio"?"":lab}${ctl}<div class="err"></div></div>`;
@@ -128,7 +128,7 @@ function render(){
     app.querySelector("[data-automation-id=click_filter]").onclick = () => { S.view="done"; render(); };
     return;
   }
-  app.innerHTML = `${progress()}<div>${questions(name).map(field).join("")}</div>${button("pageFooterNextButton","Save and Continue")}`;
+  app.innerHTML = `${progress()}${name==="My Information"&&S.answers["legalName--firstName"]?'<div data-automation-id="inputAlert">Alert: Verify that the field First Name is correctly capitalized</div>':""}<div>${questions(name).map(field).join("")}</div>${button("pageFooterNextButton","Save and Continue")}`;
   for (const q of questions(name)) {
     const box = app.querySelector(`[data-automation-id="formField-${q.id}"]`);
     if (q.type==="text") box.querySelector("input").oninput = e => { S.answers[q.id] = e.target.value; save(); };
