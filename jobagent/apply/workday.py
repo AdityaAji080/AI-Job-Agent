@@ -35,7 +35,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .. import config
-from .forms import SELECT, TEXT, Field, Form
+from .forms import FILE, SELECT, TEXT, Field, Form
 
 PORTAL = "workday"
 KEYRING_SERVICE = "job-agent-workday"
@@ -219,6 +219,77 @@ def _company_words(name: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", name.lower()) if w not in legal}
 
 
+def linkedin_url(v: str) -> str:
+    """https://www.linkedin.com/in/<handle>, the form Workday's LinkedIn box accepts."""
+    m = re.search(r"linkedin\.com/(in|pub)/([^/?#\s]+)", str(v), re.I)
+    if m:
+        return f"https://www.linkedin.com/in/{m.group(2)}"
+    return str(v).strip()
+
+
+DEGREES = [(r"doctor|ph\.?d", r"doctor"), (r"master|m\.?sc|mba|meng", r"master"),
+           (r"bachelor|b\.?sc|b\.?eng|undergrad", r"bachelor"), (r"associate|college diploma", r"associate")]
+
+
+def _bank_school(ctx: dict, school_name: str, suffix: str) -> dict | None:
+    """The bank's education entry for a Workday education block: by the school Workday
+    filled in, else by the block's place (#2 is the second school)."""
+    from .answers import _bank
+    schools = list(_bank(ctx["bank"], "education", "schools") or [])
+    name = str(school_name or "").lower()
+    for sch in schools:
+        words = sch.get("school") or []
+        for w in (words if isinstance(words, list) else [words]):
+            w = str(w).lower()
+            if w and (w in name or (len(w) <= 5 and re.search(rf"\b{re.escape(w)}\b", name))):
+                return sch
+    i = int(suffix[1:]) - 1 if suffix else 0
+    return schools[i] if 0 <= i < len(schools) else None
+
+
+def experience_answer(f: Field, ctx: dict, had: dict, suffix: str, now):
+    """My Experience, which Workday fills from the CV upload: keep what it filled, except
+    where the answer bank or CV source says better (degree, school name, a job's place)."""
+    from .answers import BANK, CV, SKIP, Answer, Missing
+    label = f.label
+    keep = Answer(now, "page", note="as Workday filled it in from your CV") if now not in (None, "", []) else None
+    if f.kind == FILE:
+        return None             # the CV: the bank's rule
+    if re.search(r"degree", label, re.I) and f.options:
+        sch = _bank_school(ctx, had.get(f"{f.key.split('|')[0]}|schoolName{suffix}", ""), suffix)
+        if not sch:
+            return keep or (Missing("no school in the answer bank for this education entry") if f.required else Answer("", SKIP))
+        words = sch.get("degree") or []
+        words = words if isinstance(words, list) else [words]
+        clean = [re.sub(r"\(\s*[^()]*years?\s*\)|[()]", " ", o).strip() for o in f.options]
+        for w in words:
+            for rx, opt_rx in DEGREES:
+                if re.search(rx, str(w), re.I):
+                    hit = [o for o, c in zip(f.options, clean, strict=True) if re.search(opt_rx, c, re.I)]
+                    if hit:
+                        return Answer(hit[0], BANK)
+        return keep or Missing("no degree option matches the answer bank")
+    if re.search(r"school|university|institution", label, re.I):
+        sch = _bank_school(ctx, now or "", suffix)
+        names = (sch or {}).get("school") or []
+        names = names if isinstance(names, list) else [names]
+        if names and now and any(str(n).lower() in str(now).lower() for n in names) and str(now) != str(names[0]):
+            return Answer(str(names[0]), BANK, note="Workday's reading of your CV mixed in other words")
+        return keep
+    if re.search(r"location", label, re.I):
+        company = str(had.get(f"{f.key.split('|')[0]}|companyName{suffix}", "")).lower()
+        for e in (ctx.get("source") or {}).get("experience") or []:
+            org = str(e.get("org") or "").lower()
+            if org and company and (org in company or company in org) and e.get("location"):
+                return Answer(e["location"], CV)
+        return keep or Answer("", SKIP)
+    if keep:
+        return keep
+    if f.required:
+        return Missing("Workday left this empty after reading your CV")
+    return Answer("", SKIP, note="left as Workday has it")
+
+
 def workday_answer(f: Field, ctx: dict):
     """Answers for questions every Workday form asks in its own words (None: not one of them)."""
     from .answers import BANK, CV, SKIP, Answer, _bank, _by_market
@@ -232,6 +303,17 @@ def workday_answer(f: Field, ctx: dict):
             if hit:
                 return hit[0]
         return None
+
+    step = f.description.lower()
+    had = ctx.get("had") or {}
+    suffix = "#" + f.key.rsplit("#", 1)[1] if "#" in f.key else ""
+    now = had.get(f.key)
+
+    if re.search(r"linked ?in", label, re.I):
+        v = linkedin_url(_bank(ctx["bank"], "links", "linkedin") or (ctx.get("source") or {}).get("contact", {}).get("linkedin") or "")
+        return Answer(v, CV) if v else None
+    if step.startswith("my experience"):
+        return experience_answer(f, ctx, had, suffix, now)
 
     if re.search(r"phone device type", label, re.I):
         v = option(r"mobile|cell", r"personal.*primary", r"personal", r"home") if f.options else "Mobile"
@@ -362,7 +444,20 @@ READ_JS = r"""
 
 NEXT_BUTTONS = ("[data-automation-id=pageFooterNextButton]", "[data-automation-id=bottom-navigation-next-button]",
                 "button:has-text('Save and Continue')", "button:has-text('Next')")
-ERRORS = "[data-automation-id=errorBanner], [data-automation-id=errorMessage], [data-automation-id=inputAlert]"
+# Errors stop a page; Workday's "Alert" boxes (inputAlert: "verify the capitalisation") are
+# warnings it lets you past, so they never count.
+ERRORS = "[data-automation-id=errorBanner], [data-automation-id=errorMessage]"
+ERRORS_JS = r"""
+() => {
+  const vis = e => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length);
+  const els = Array.from(document.querySelectorAll('[data-automation-id*="error" i], [role=alert]'))
+    .filter(e => vis(e) && !e.closest('[data-automation-id=inputAlert], [data-automation-id=alertHeading]'));
+  const texts = els.map(e => (e.innerText || '').replace(/\s+/g, ' ').trim())
+    .filter(t => t && !/^alert\b/i.test(t) && !/^errors? found$/i.test(t));
+  // the innermost wording of each message, once
+  return Array.from(new Set(texts)).filter(t => !texts.some(o => o !== t && t.includes(o)));
+}
+"""
 VERIFY_EMAIL = re.compile(r"verify your (email|account)|verification (email|link)|check your (email|inbox)|"
                           r"activate your account|account (is )?not (yet )?(verified|activated)", re.I)
 BAD_LOGIN = re.compile(r"wrong email address or password|invalid (email|user ?name|credentials)|"
@@ -509,8 +604,22 @@ class Workday:
         return loc
 
     def options(self) -> list:
-        loc = self.page.locator("[data-automation-id=promptOption], [role=listbox] [role=option], [role=option]")
+        # not the chosen item of a search box (BMO's Country Phone Code shows its choice as a
+        # role=option chip holding a promptOption): it is always there, and isn't a list
+        loc = self.page.locator("[data-automation-id=promptOption]:not([data-automation-id=selectedItem] *), "
+                                "[role=option]:not([data-automation-id=selectedItem]):not([data-automation-id=selectedItem] *)")
         return loc.locator("visible=true")
+
+    def current(self, key: str):
+        """A field's value as the page shows it now (an earlier answer can change it:
+        Country Phone Code follows Country)."""
+        try:
+            for f in self.page.evaluate(READ_JS)["fields"]:
+                if f["key"] == key:
+                    return f["value"]
+        except Exception:  # noqa: BLE001
+            pass
+        return None
 
     def close_popups(self) -> None:
         """Close whatever list is open, so the next one's options aren't mixed with its own."""
@@ -554,7 +663,8 @@ class Workday:
             return ""
         if c == "listbox":
             btn = b.locator("button[aria-haspopup=listbox]").first
-            if f.get("value") and best_option([str(f["value"])], values[0], f["kind"]) == 0:
+            now = self.current(f["key"])
+            if now and best_option([str(now)], values[0], f["kind"]) == 0:
                 return ""       # already showing the answer
             self.close_popups()
             btn.click()
@@ -569,23 +679,22 @@ class Workday:
             self.page.wait_for_timeout(500)
             return ""
         if c == "prompt":
-            current = f.get("value")
+            current = self.current(f["key"])
             current = current if isinstance(current, list) else [current] if current else []
             if current and all(any(best_option([str(x)], v, SELECT) == 0 for x in current) for v in values):
                 return ""       # already showing the answer (Country Phone Code follows Country)
             self.close_popups()
-            box = b.locator("input").first
+            box = b.locator("input[data-uxi-widget-type=selectinput], input").first
             for v in values:
+                # the choice already there stays until a new one is picked: picking replaces it
                 try:
                     box.click(timeout=3000)
                 except Exception:  # noqa: BLE001  (the box sits under the chosen item)
                     b.locator("[data-automation-id=multiselectInputContainer]").first.click()
-                for _x in current:      # take out a wrong choice first
-                    gone = b.locator("[data-automation-id=DELETE_charm]")
-                    if gone.count():
-                        gone.first.click()
-                        self.page.wait_for_timeout(300)
-                current = []
+                    try:
+                        box.focus()
+                    except Exception:  # noqa: BLE001
+                        pass
                 self.page.keyboard.press("Control+A")
                 self.page.keyboard.press("Backspace")
                 self.page.keyboard.type(v, delay=30)
@@ -651,9 +760,10 @@ class Workday:
         return ""
 
     def errors(self) -> list[str]:
+        """The page's error messages: anything Workday marks as an error, or role=alert, but
+        not its "Alert:" warnings (inputAlert), which let the page move on."""
         try:
-            loc = self.page.locator(ERRORS).locator("visible=true")
-            return [t.strip() for t in loc.all_inner_texts() if t.strip()][:6]
+            return self.page.evaluate(ERRORS_JS)[:6]
         except Exception:  # noqa: BLE001
             return []
 
@@ -775,6 +885,7 @@ def _rule_answers(fields: list[dict], p: dict) -> dict[str, object]:
     ctx = {"bank": bank, "source": source, "market": p.get("market", ""), "company": p.get("company", ""),
            "cv": files.get("cv", ""),
            "letter": files.get("cover_letter", "") if str(files.get("cover_letter", "")).endswith(".pdf") else ""}
+    ctx["had"] = {f["key"]: f.get("value") for f in fields}
     out = {}
     for f in fields:
         fld = Field(key=f["key"], label=f["label"], kind=f["kind"], required=f["required"],
@@ -783,6 +894,8 @@ def _rule_answers(fields: list[dict], p: dict) -> dict[str, object]:
             a = workday_answer(fld, ctx) or answer_by_rule(fld, ctx)
         except Exception:  # noqa: BLE001
             a = None
+        if isinstance(a, Answer) and a.source == "page":
+            continue            # already there
         if isinstance(a, Answer) and a.value not in (None, "", []):
             out[f["key"]] = a.value
         elif isinstance(a, Answer) and a.note == CLEAR_NOTE and f.get("value"):
