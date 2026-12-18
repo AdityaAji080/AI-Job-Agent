@@ -13,21 +13,21 @@ URL = "https://acme.wd3.myworkdayjobs.com/External/job/Halifax/ML-Engineer_R1"
 MOCK = Path(__file__).parent / "fixtures" / "workday_mock.html"
 
 BANK = """
-name: {first: Aditya, last: Sindhu Aji}
-phone: {default: "+1 902-410-3264", Canada: "+1 902-410-3264"}
+name: {first: Jane, last: Doe}
+phone: {default: "+1 555-010-0100", Canada: "+1 555-010-0100"}
 location:
   country: {Canada: Canada, default: Singapore}
 address:
-  Canada: {line1: "3 Puncheon Way", city: Bedford, province: Nova Scotia, postal_code: B4B 2L1, country: Canada}
+  Canada: {line1: "1 Example St", city: Halifax, province: Nova Scotia, postal_code: A1A 1A1, country: Canada}
 how_heard: Company careers page
 work_authorization:
-  Canada: {authorized: true, sponsorship: false, status: Canadian citizen}
+  Canada: {authorized: true, sponsorship: false, status: Permanent resident}
 legal: {non_compete: false}
 self_identification: {gender: [I do not wish to answer, Decline]}
 """
 SOURCE = """
-name: Aditya Sindhu Aji
-contact: {email: a@example.com, phone: "+1 902-410-3264"}
+name: Jane Doe
+contact: {email: a@example.com, phone: "+1 555-010-0100"}
 experience:
   - {id: x, org: Other Co, title: Engineer, bullets: []}
 """
@@ -43,7 +43,7 @@ def home(tmp_path, monkeypatch):
     (tmp_path / "profile" / "answers.yaml").write_text(BANK)
     (tmp_path / "profile" / "cv_source.yaml").write_text(SOURCE)
     (tmp_path / "data" / "applications").mkdir()
-    (tmp_path / "data" / "applications" / "Aditya_CV.pdf").write_bytes(b"%PDF-1.4\n")
+    (tmp_path / "data" / "applications" / "Jane_CV.pdf").write_bytes(b"%PDF-1.4\n")
     monkeypatch.setenv(workday.PASSWORD_ENV, "Secret-pw1")
     return tmp_path
 
@@ -56,10 +56,10 @@ def test_workday_urls():
 
 
 def test_phone_split_where_the_page_asks_for_the_code():
-    assert workday.phone_parts("+1 902-410-3264") == ("+1", "9024103264")
+    assert workday.phone_parts("+1 555-010-0100") == ("+1", "5550100100")
     labels = ["Country Phone Code", "Phone Number"]
-    assert workday.page_value("Phone Number", "+65 8535 4122", labels) == "85354122"
-    assert workday.page_value("Phone Number", "+65 8535 4122", ["Phone Number"]) == "+65 8535 4122"
+    assert workday.page_value("Phone Number", "+65 8000 0000", labels) == "80000000"
+    assert workday.page_value("Phone Number", "+65 8000 0000", ["Phone Number"]) == "+65 8000 0000"
 
 
 def test_password_rules():
@@ -83,7 +83,7 @@ def test_save_read_merges_and_marks_new_questions(home):
 
 
 def test_unread_workday_packet_and_rebuild(home):
-    job = {"url": URL, "company": "Acme", "role": "ML", "market": "Canada", "cv": "applications/Aditya_CV.pdf"}
+    job = {"url": URL, "company": "Acme", "role": "ML", "market": "Canada", "cv": "applications/Jane_CV.pdf"}
     p = packet.build(job, None, {}, [workday.NOT_READ])
     p["portal"], p["apply_url"] = workday.PORTAL, workday.job_url(URL)
     packet.save(p)
@@ -130,9 +130,9 @@ def page():
 
 
 def _packet(home):
-    job = {"url": URL, "company": "Acme", "role": "ML", "market": "Canada", "cv": "applications/Aditya_CV.pdf"}
+    job = {"url": URL, "company": "Acme", "role": "ML", "market": "Canada", "cv": "applications/Jane_CV.pdf"}
     p = packet.build(job, None, {}, [workday.NOT_READ])
-    p.update(portal=workday.PORTAL, apply_url=URL, files={"cv": "applications/Aditya_CV.pdf", "cover_letter": ""})
+    p.update(portal=workday.PORTAL, apply_url=URL, files={"cv": "applications/Jane_CV.pdf", "cover_letter": ""})
     packet.save(p)
     return p
 
@@ -156,7 +156,7 @@ def test_read_then_apply_on_the_stand_in(home, page):
     form = workday.load_form(p["id"], URL)
     from jobagent.apply.answers import Answer, load_bank
     from jobagent.cv.content import load_source
-    job = {"url": URL, "company": "Acme", "market": "Canada", "cv": "applications/Aditya_CV.pdf"}
+    job = {"url": URL, "company": "Acme", "market": "Canada", "cv": "applications/Jane_CV.pdf"}
     answers, _ = packet.answer_form(form, job, load_source(config.CV_SOURCE_PATH),
                                     load_bank(home / "profile" / "answers.yaml"), None)
     assert answers["My Information|Phone Device Type"].value == "Mobile"
@@ -167,7 +167,7 @@ def test_read_then_apply_on_the_stand_in(home, page):
     answers["Application Questions|Do you have a non-compete?"] = Answer("No", "bank")
     built = packet.build(job, form, answers, [])
     built.update(status=packet.APPROVED, approved_at="2026-12-18T10:00:00Z",
-                 files={"cv": "applications/Aditya_CV.pdf", "cover_letter": ""})
+                 files={"cv": "applications/Jane_CV.pdf", "cover_letter": ""})
     packet.save(built)
 
     # applying: a page with questions the packet doesn't have stops it (Voluntary Disclosures)
