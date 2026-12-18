@@ -598,6 +598,14 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
         except Exception as e:  # noqa: BLE001
             note = f"couldn't fill: {type(e).__name__}: {str(e).splitlines()[0][:120]}"
         res.fields.append(FieldResult(f["key"], f.get("label", ""), value, note=note))
+    # Some questions appear only after an earlier answer (Greenhouse shows Race once
+    # "Hispanic or Latino" is answered): try the ones not found once more.
+    for f, r in zip(fields, res.fields):
+        if r.note == "field not found on the page":
+            try:
+                r.note = form.fill(f, wanted_value(f))
+            except Exception as e:  # noqa: BLE001
+                r.note = f"couldn't fill: {type(e).__name__}: {str(e).splitlines()[0][:120]}"
     page.wait_for_timeout(800)
     for f, r in zip(fields, res.fields):
         try:
