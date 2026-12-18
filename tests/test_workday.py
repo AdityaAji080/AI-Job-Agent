@@ -212,3 +212,18 @@ def test_read_then_apply_on_the_stand_in(home, page):
     page.evaluate("sessionStorage.setItem('wd', JSON.stringify({...JSON.parse(sessionStorage.getItem('wd')), view: 'job', step: 0}))")
     res = workday.run_job(page, built, True, "apply", shots)
     assert res.status == runner.SUBMITTED, res.problems
+
+
+def test_lone_consent_checkbox():
+    """A lone terms checkbox gets the bank's "I agree" on the packet, for you to approve,
+    and the read run leaves it unticked."""
+    from jobagent.apply.answers import answer_by_rule
+    from jobagent.apply.forms import Field
+    label = "I have read and consent to the terms and conditions. I confirm the information is true and accurate."
+    f = Field(key="Voluntary Disclosures|acceptTermsAndAgreements", label=label, kind="boolean", required=True,
+              options=[], description="Voluntary Disclosures")
+    a = answer_by_rule(f, {"bank": {"consents": {"privacy_policy": "I agree"}}, "source": {}, "market": "Canada",
+                           "company": "Acme"})
+    assert a.value == "Yes" and a.review
+    assert workday.CONSENT.search(label)
+    assert not workday.CONSENT.search("Are you legally eligible to work in Canada?")

@@ -41,6 +41,8 @@ PORTAL = "workday"
 KEYRING_SERVICE = "job-agent-workday"
 PASSWORD_ENV = "JOBAGENT_WORKDAY_PASSWORD"
 
+# Terms and consent boxes: the read run leaves them for you to approve on the packet
+CONSENT = re.compile(r"\bconsent\b|terms and conditions|\bi (agree|accept|acknowledge)\b|privacy (policy|statement|notice)", re.I)
 NOT_READ = "Workday: the runner reads this form on your PC first (at the next Apply now); the questions then come here for you to approve"
 READ_NOTE = "Workday: questions read on your PC; this packet is rebuilt with them at the next packet update"
 NEW_QUESTIONS = "Workday showed questions this packet doesn't have: they were saved, and the packet is rebuilt for you to approve again"
@@ -946,6 +948,8 @@ def _rule_answers(fields: list[dict], p: dict) -> dict[str, object]:
             a = None
         if isinstance(a, Answer) and a.source == "page":
             continue            # already there
+        if CONSENT.search(f.get("label") or ""):
+            continue            # you agree to a company's terms on the packet, not on a read
         if isinstance(a, Answer) and a.value not in (None, "", []):
             out[f["key"]] = a.value
         elif isinstance(a, Answer) and a.note == CLEAR_NOTE and f.get("value"):
