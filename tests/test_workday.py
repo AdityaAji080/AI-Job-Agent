@@ -225,5 +225,9 @@ def test_lone_consent_checkbox():
     a = answer_by_rule(f, {"bank": {"consents": {"privacy_policy": "I agree"}}, "source": {}, "market": "Canada",
                            "company": "Acme"})
     assert a.value == "Yes" and a.review
+    f.options = ["Yes", "No"]           # how the read saves it
+    a = answer_by_rule(f, {"bank": {"consents": {"privacy_policy": "I agree"}}, "source": {}, "market": "Canada",
+                           "company": "Acme"})
+    assert a.value == "Yes" and a.review
     assert workday.CONSENT.search(label)
     assert not workday.CONSENT.search("Are you legally eligible to work in Canada?")

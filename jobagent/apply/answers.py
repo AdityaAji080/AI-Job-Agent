@@ -172,15 +172,14 @@ def _fit(f: Field, value, source: str, review: bool = False, note: str = "") -> 
     (the model may then map it to the form's own wording, for review)."""
     if value is None or value == "":
         return MISSING
-    if f.kind == BOOLEAN and not f.options:
-        # a lone checkbox ("I have read and consent to ..."): ticked for true or an "I agree"
-        if isinstance(value, bool):
-            return Answer("Yes" if value else "No", source, review, note)
-        if re.match(r"\s*(yes|true|i (agree|accept|consent|acknowledge|confirm)|agree|accept)\b", str(value), re.I):
-            return Answer("Yes", source, review, note)
-        if re.match(r"\s*(no|false)\b", str(value), re.I):
-            return Answer("No", source, review, note)
-        return None
+    if f.kind == BOOLEAN and isinstance(value, str):
+        # "I agree" for a terms box: a yes, whether the form shows it as Yes/No or a lone checkbox
+        if re.match(r"\s*(yes|true|i (agree|accept|consent|acknowledge|confirm)|agree|accept)\b", value, re.I):
+            value = True
+        elif re.match(r"\s*(no|false)\b", value, re.I):
+            value = False
+    if f.kind == BOOLEAN and not f.options and isinstance(value, bool):
+        return Answer("Yes" if value else "No", source, review, note)
     if f.kind in (SELECT, BOOLEAN):
         chosen = pick(f.options, value)
         if chosen is None:
