@@ -162,11 +162,13 @@ const gh = (kind, p) => p && REPO ? `https://github.com/${REPO}/${kind}/main/dat
 const dir = p => p && p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
 function state(j){ if(j.archived) return { eff: "yes", pending: false }; const m = marks[j.id]; const want = m ? (m.applied||"") : j.applied; return { eff: want==="yes"?"yes":want==="no"?"no":"", pending: !!m && (m.applied||"") !== j.applied }; }
 
+const AUTO = ["greenhouse","ashby"];   // the sites the applier submits to (Lever refuses automatic submits)
 function readyCount(){
-  const ready = Object.values(packets).filter(p => p.status === "approved").length
-    + Object.values(approvals).filter(a => a && a.decision === "approve" && packets[a.id] && packets[a.id].status !== "approved").length;
-  const hand = Object.values(packets).filter(p => p.status === "by_hand").length;
-  $("runCount").innerHTML = `<b>${ready}</b> ready to send` + (hand ? ` · ${hand} to apply by hand (sites the applier can't fill yet)` : "");
+  const auto = p => p && AUTO.includes(p.portal);
+  const ready = Object.values(packets).filter(p => p.status === "approved" && auto(p)).length
+    + Object.values(approvals).filter(a => a && a.decision === "approve" && auto(packets[a.id]) && packets[a.id].status !== "approved").length;
+  const hand = Object.values(packets).filter(p => p.status === "by_hand" || (p.status === "approved" && !auto(p))).length;
+  $("runCount").innerHTML = `<b>${ready}</b> ready to send` + (hand ? ` · ${hand} to apply by hand` : "");
 }
 function render(){
   readyCount();
