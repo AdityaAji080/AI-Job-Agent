@@ -9,20 +9,23 @@
 <script>
 const S = JSON.parse(sessionStorage.getItem("wd") || '{"view":"job","accounts":{},"answers":{},"step":0}');
 const save = () => sessionStorage.setItem("wd", JSON.stringify(S));
-const STEPS = ["Create Account/Sign In", "My Information", "My Experience", "Application Questions", "Voluntary Disclosures", "Review"];
+const STEPS = ["Create Account/Sign In", "Autofill with Resume", "My Information", "My Experience", "Application Questions", "Voluntary Disclosures", "Review"];
 const PAGES = {
   "My Information": [
-    {id:"source", label:"How Did You Hear About Us?", type:"prompt", req:true, options:["Company Careers Page","LinkedIn","Referral"]},
-    {id:"previousWorker", label:"Have you previously worked for Acme?", type:"radio", req:true, options:["Yes","No"]},
-    {id:"country", label:"Country", type:"listbox", req:true, options:["Canada","India","Singapore"]},
-    {id:"legalNameSection_firstName", label:"First Name", type:"text", req:true},
-    {id:"legalNameSection_lastName", label:"Last Name", type:"text", req:true},
-    {id:"addressSection_addressLine1", label:"Address Line 1", type:"text", req:true},
-    {id:"addressSection_city", label:"City", type:"text", req:true},
-    {id:"addressSection_postalCode", label:"Postal Code", type:"text", req:true},
-    {id:"phone-device-type", label:"Phone Device Type", type:"listbox", req:true, options:["Home","Mobile","Work"]},
-    {id:"country-phone-code", label:"Country Phone Code", type:"prompt", req:true, options:["Canada (+1)","India (+91)","Singapore (+65)"]},
-    {id:"phone-number", label:"Phone Number", type:"text", req:true},
+    {id:"source", label:"How Did You Hear About Us?", type:"listbox", req:true, options:["Career Site: Acme Careers (Canada)","Career Site: Acme Careers (India)","Job Board: Indeed","Social Network: Linkedin"]},
+    {id:"candidateIsPreviousWorker", label:"Have you worked for Acme Group before, as an employee or contractor?", type:"radio", req:true, options:["Yes","No"]},
+    {id:"country", label:"Country", type:"listbox", req:true, options:["Canada","India","Singapore"], prefill:"India"},
+    {id:"legalName--firstName", label:"Given Name(s)", canada:"First Name", type:"text", req:true},
+    {id:"legalName--middleName", label:"Middle Name", type:"text", req:false, prefill:"YA"},
+    {id:"legalName--lastName", label:"Family Name", canada:"Last Name", type:"text", req:true},
+    {id:"addressLine1", label:"Address Line 1", type:"text", req:true},
+    {id:"city", label:"City", type:"text", req:true},
+    {id:"countryRegion", label:"Province or Territory", type:"listbox", req:true, options:["Alberta","Nova Scotia","Ontario"], onlyCanada:true},
+    {id:"postalCode", label:"Postal Code", type:"text", req:true},
+    {id:"phoneType", label:"Phone Device Type", type:"listbox", req:true, options:["Business Primary","Business Secondary","Personal Primary","Personal Secondary"]},
+    {id:"countryPhoneCode", label:"Country Phone Code", type:"prompt", req:true, options:["Canada (+1)","India (+91)","Singapore (+65)"]},
+    {id:"phoneNumber", label:"Phone Number", type:"text", req:true},
+    {id:"extension", label:"Phone Extension", type:"text", req:false},
   ],
   "My Experience": [
     {id:"resume", label:"Resume/CV", type:"file", req:true},
@@ -60,7 +63,12 @@ function field(q){
 }
 function questions(name){
   const out = [];
-  for (const q of PAGES[name]) { out.push(q); if (q.followup && S.answers[q.id]===q.followup.when) out.push(q.followup); }
+  const canada = (S.answers.country ?? "India") === "Canada";
+  for (let q of PAGES[name]) {
+    if (q.onlyCanada && !canada) continue;
+    if (q.canada && canada) q = {...q, label: q.canada};
+    out.push(q); if (q.followup && S.answers[q.id]===q.followup.when) out.push(q.followup);
+  }
   return out;
 }
 function render(){
@@ -70,7 +78,7 @@ function render(){
     app.querySelector("[data-automation-id=adventureButton]").onclick = e => { e.preventDefault();
       app.appendChild(el(`<div data-automation-id="wd-popup-frame"><a data-automation-id="autofillWithResume" href="#">Autofill with Resume</a><a data-automation-id="applyManually" href="#">Apply Manually</a></div>`));
       for (const c of ["autofillWithResume", "applyManually"])
-        app.querySelector(`[data-automation-id=${c}]`).onclick = ev => { ev.preventDefault(); S.view="create"; render(); };
+        app.querySelector(`[data-automation-id=${c}]`).onclick = ev => { ev.preventDefault(); S.view="create"; S.autofill = c === "autofillWithResume"; render(); };
     };
     return;
   }
@@ -95,7 +103,7 @@ function render(){
         if (S.accounts[em]) return msg("An account with this email address already exists.");
         S.accounts[em] = pw;
       } else if (S.accounts[em] !== pw) return msg("Wrong email address or password.");
-      S.view = "page"; S.step = 1; render();
+      S.view = "page"; S.step = S.autofill ? 1 : 2; S.loading = true; render();
     };
     app.querySelector("[data-automation-id=click_filter]").onclick = go;
     (app.querySelector("[data-automation-id=signInLink]")||{}).onclick = () => { S.view="signin"; render(); };
@@ -103,6 +111,18 @@ function render(){
     return;
   }
   const name = STEPS[S.step];
+  if (S.loading) {
+    // like BMO: the progress bar moves first, the page comes a moment later
+    app.innerHTML = `${progress()}<div data-automation-id="applyFlowLoadingPage">Loading</div>`;
+    setTimeout(() => { S.loading = false; render(); }, 1500);
+    return;
+  }
+  if (name==="Autofill with Resume") {
+    app.innerHTML = `${progress()}<div data-automation-id="applyFlowAutoFillPage"><div data-automation-id="resumeUpload"><input type="file" data-automation-id="file-upload-input-ref"><div data-automation-id="file-upload-item-name">${S.resume||""}</div></div></div>${button("pageFooterNextButton","Continue")}`;
+    app.querySelector("input[type=file]").onchange = e => { S.resume = e.target.files[0].name; S.answers.jobTitle = "Machine Learning Engineer"; render(); };
+    app.querySelector("[data-automation-id=click_filter]").onclick = () => { if (S.resume) { S.step += 1; S.loading = true; render(); } };
+    return;
+  }
   if (name==="Review") {
     app.innerHTML = `${progress()}<h3>Review</h3><pre>${JSON.stringify(S.answers)}</pre>${button("pageFooterNextButton","Submit")}`;
     app.querySelector("[data-automation-id=click_filter]").onclick = () => { S.view="done"; render(); };
@@ -119,7 +139,9 @@ function render(){
     if (q.type==="listbox") box.querySelector("button").onclick = () => {
       const ul = el(`<ul role="listbox">${["Select One",...q.options].map(o=>`<li role="option">${o}</li>`).join("")}</ul>`);
       document.body.appendChild(ul);
-      ul.querySelectorAll("li").forEach(li => li.onclick = () => { if (li.textContent!=="Select One") S.answers[q.id] = li.textContent; ul.remove(); render(); });
+      ul.querySelectorAll("li").forEach(li => li.onclick = () => { if (li.textContent!=="Select One") S.answers[q.id] = li.textContent;
+        if (q.id==="country") S.answers.countryPhoneCode = {Canada:"Canada (+1)", India:"India (+91)", Singapore:"Singapore (+65)"}[li.textContent];
+        ul.remove(); render(); });
       const close = ev => { if (ev.key==="Escape") { ul.remove(); document.removeEventListener("keydown", close); } };
       document.addEventListener("keydown", close);
     };
@@ -138,7 +160,7 @@ function render(){
       if (q.req && !(S.answers[q.id] ?? q.prefill)) { bad = true;
         app.querySelector(`[data-automation-id="formField-${q.id}"] .err`).outerHTML = `<div data-automation-id="errorMessage">${q.label} is required</div>`; }
     }
-    if (!bad) { S.step += 1; render(); }
+    if (!bad) { S.step += 1; S.loading = true; render(); }
   };
 }
 render();

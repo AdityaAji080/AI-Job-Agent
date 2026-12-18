@@ -146,10 +146,13 @@ def test_read_then_apply_on_the_stand_in(home, page):
     assert any("Application Questions" in x for x in res.problems), res.problems
     saved = workday.load_saved(p["id"])
     keys = {f["key"] for f in saved["fields"]}
-    assert "Application Questions|Why do you want to work at Acme?" in keys
-    assert "My Information|Country" in keys
-    country = next(f for f in saved["fields"] if f["key"] == "My Information|Country")
+    assert "Application Questions|q2" in keys
+    assert "My Information|country" in keys
+    country = next(f for f in saved["fields"] if f["key"] == "My Information|country")
     assert country["options"] == ["Canada", "India", "Singapore"]
+    labels = {f["key"]: f["label"] for f in saved["fields"]}
+    assert labels["My Information|legalName--firstName"] in ("Given Name(s)", "First Name")
+    assert "My Information|countryRegion" in labels       # shown once Canada was picked
     assert json.loads((home / "data" / "workday_accounts.json").read_text())["acme.wd3.myworkdayjobs.com"]["verified"]
 
     # the packet as `prepare` builds it, with answers for the questions it found
@@ -159,12 +162,12 @@ def test_read_then_apply_on_the_stand_in(home, page):
     job = {"url": URL, "company": "Acme", "market": "Canada", "cv": "applications/Jane_CV.pdf"}
     answers, _ = packet.answer_form(form, job, load_source(config.CV_SOURCE_PATH),
                                     load_bank(home / "profile" / "answers.yaml"), None)
-    assert answers["My Information|Phone Device Type"].value == "Mobile"
-    assert answers["My Information|Country Phone Code"].value == "Canada"
-    assert answers["My Experience|Job Title"].source == "page"       # kept as Workday filled it
-    answers["Application Questions|Why do you want to work at Acme?"] = Answer("Your models.", "written")
-    answers["Application Questions|Are you legally authorized to work in Canada?"] = Answer("Yes", "bank")
-    answers["Application Questions|Do you have a non-compete?"] = Answer("No", "bank")
+    assert answers["My Information|phoneType"].value == "Personal Primary"
+    assert answers["My Information|countryPhoneCode"].value == "Canada"
+    assert answers["My Experience|jobTitle"].source == "page"       # kept as Workday filled it
+    answers["Application Questions|q2"] = Answer("Your models.", "written")
+    answers["Application Questions|q1"] = Answer("Yes", "bank")
+    answers["Application Questions|q3"] = Answer("No", "bank")
     built = packet.build(job, form, answers, [])
     built.update(status=packet.APPROVED, approved_at="2026-12-18T10:00:00Z",
                  files={"cv": "applications/Jane_CV.pdf", "cover_letter": ""})
@@ -176,14 +179,18 @@ def test_read_then_apply_on_the_stand_in(home, page):
     assert res.status == runner.STOPPED and not res.pressed_submit
     assert workday.NEW_QUESTIONS in res.problems, res.problems
     assert any("Terms and Conditions" in x or "consent" in x for x in res.problems)
-    ok = {r.label: r.ok for r in res.fields}
-    assert ok["Phone Number"] and ok["Country"] and ok["Why do you want to work at Acme?"], res.fields
+    ok = {r.key: r for r in res.fields}
+    for k in ("My Information|phoneNumber", "My Information|country", "My Information|source",
+              "My Information|candidateIsPreviousWorker", "My Information|legalName--middleName", "Application Questions|q2"):
+        assert ok[k].ok, ok[k]
+    assert ok["My Information|source"].got == "Career Site: Acme Careers (Canada)"
+    assert ok["My Information|legalName--middleName"].got == ""     # Workday's CV-parse junk cleared
+    assert "My Information|extension" not in ok                    # left empty
 
     # answered and approved again: it goes through to the confirmation
     form = workday.load_form(p["id"], URL)
-    keys = {f.key for f in form.fields}
-    consent = next(k for k in keys if k.startswith("Voluntary Disclosures|") and "consent" in k.lower())
-    built["fields"] = [*built["fields"], {"key": consent, "label": consent.split("|")[1], "kind": "boolean",
+    consent = next(f for f in form.fields if f.key.startswith("Voluntary Disclosures|") and "consent" in f.label.lower())
+    built["fields"] = [*built["fields"], {"key": consent.key, "label": consent.label, "kind": "boolean",
                                           "required": True, "answer": {"value": "Yes", "source": "you"}}]
     page.evaluate("sessionStorage.setItem('wd', JSON.stringify({...JSON.parse(sessionStorage.getItem('wd')), view: 'job', step: 0}))")
     res = workday.run_job(page, built, True, "apply", shots)
