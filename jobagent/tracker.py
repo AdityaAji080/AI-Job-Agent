@@ -207,6 +207,7 @@ def apply_approvals(approvals: list[dict]) -> dict:
     Returns {"applied": [...], "stale": [...], "done": [ids to delete from the page db]}.
     """
     applied, stale, done = [], [], []
+    learned = _load_learned()
     for a in approvals:
         jid = a["id"]
         done.append(jid)
@@ -231,6 +232,7 @@ def apply_approvals(approvals: list[dict]) -> dict:
                         value = [str(v) for v in value]
                     else:
                         value = str(value).strip()
+                    _learn(learned, f, value, p.get("company", ""), when)
                     f["answer"] = {"value": value, "source": "you", "review": False, "note": ""} if value else None
                     f.pop("why_open", None)
             still_open = [{"key": f["key"], "label": f.get("label", ""), "why": "no answer"}
@@ -244,7 +246,43 @@ def apply_approvals(approvals: list[dict]) -> dict:
             continue
         (_packets_dir() / f"{jid}.json").write_text(json.dumps(p, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         applied.append({"id": jid, "company": p.get("company", ""), "status": p["status"]})
+    if learned:
+        _learned_path().write_text(json.dumps(learned, indent=1, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
     return {"applied": applied, "stale": stale, "done": done}
+
+
+# Answers you give on the page are kept for the same question on later forms, except
+# where the bank or CV already decides (those you change in the bank) and per-job ones.
+_PER_JOB_SOURCES = ("bank", "cv", "file", "estimate", "skip")
+
+
+def question_key(label: str) -> str:
+    """How a question is recognised again on another form (shared with apply.answers)."""
+    return re.sub(r"[^a-z0-9]+", " ", str(label).lower()).strip()
+
+
+def _learned_path() -> Path:
+    return config.DATA_DIR / "learned_answers.json"
+
+
+def _load_learned() -> dict:
+    try:
+        return json.loads(_learned_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _learn(learned: dict, field: dict, value, company: str, when: str) -> None:
+    old = field.get("answer") or {}
+    if field.get("group") == "eeo" or field.get("kind") == "file" or old.get("source") in _PER_JOB_SOURCES:
+        return
+    if re.search(r"salary|compensation|\bctc\b|\bwhy\b|cover letter|tell us", field.get("label", ""), re.I):
+        return  # judged or written for each job
+    if value in (None, "", []):
+        return
+    learned[question_key(field.get("label", ""))] = {
+        "label": field.get("label", ""), "kind": field.get("kind", ""), "value": value,
+        "company": company, "at": when}
 
 
 def applied_jobs() -> list[dict]:

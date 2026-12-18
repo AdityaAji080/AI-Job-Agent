@@ -51,8 +51,18 @@ source's own facts and numbers only.
 middle; otherwise a reasonable figure for this role, level and city in the local currency \
 and period the question implies. Mark it grounded_in "estimate" and say the basis in `note`.
 - A question may carry `bank_answer`: the candidate's own answer to it. Use it as the base: keep its meaning and every fact in it exactly (a "Yes" stays yes, a country stays that country, "Immediately" stays immediately), and phrase it to fit the question and the job, briefly. Add no fact it doesn't contain (no city it doesn't name, no dates, no reasons). Mark it grounded_in "bank".
-- If a question asks about something not covered (a language level, a certification, a \
-personal preference), leave the answer empty with grounded_in "none".
+- Experience and skill questions ("Have you worked with X?", "Do you have experience in X?", \
+"How many years of X?", "Which of these have you used?", "Pick the languages you know"): \
+answer from the CV source. Where it shows the experience, say so with its facts. Where it \
+doesn't, answer honestly rather than leaving it empty: "No" for yes/no, the lowest option \
+for a duration or level ("0", "Less than 1 year", "None"), only what the CV shows in a \
+multi-select, and in free text one or two sentences that say plainly it isn't experience \
+the candidate has and name the closest related work in the CV. Mark these grounded_in "cv" \
+and put "Not in your CV: change it if you have this experience." in `note` when the CV \
+doesn't show it.
+- If a question asks about something the CV can't speak to (a certification, a personal \
+preference or opinion, whether they use a product, their own hobbies or finances), leave \
+the answer empty with grounded_in "none".
 
 <cv_source>
 {source}
@@ -87,8 +97,9 @@ def request(source: dict, bank: dict, posting: dict, fields: list[Field], bases:
 
 
 def _bank_for_model(bank: dict) -> dict:
-    """Self-identification answers never go to the model: rules handle them exactly."""
-    return {k: v for k, v in (bank or {}).items() if k != "self_identification"}
+    """Self-identification answers never go to the model: rules handle them exactly.
+    Learned answers are matched by rule too (answers.learned_answer)."""
+    return {k: v for k, v in (bank or {}).items() if k not in ("self_identification", "learned")}
 
 
 _YES_NO = re.compile(r"^\W*(yes|no)\b", re.I)
@@ -141,7 +152,9 @@ def check(f: Field, item: dict, allowed_numbers: set[str], base: str = "") -> tu
 def allowed_numbers(source: dict, bank: dict, posting: dict) -> set[str]:
     # Not the posting's numbers: "5+ years" there must never become a claim about you.
     text = yaml.safe_dump(source, allow_unicode=True) + yaml.safe_dump(bank or {}, allow_unicode=True)
-    return content.numbers(text) | content.numbers(posting.get("company", ""))
+    found = content.numbers(text) | content.numbers(posting.get("company", ""))
+    # A year may be written short ("2021-26", "'22").
+    return found | {n[2:] for n in found if re.fullmatch(r"(19|20)\d\d", n)}
 
 
 def answer(client, source: dict, bank: dict, posting: dict, fields: list[Field],

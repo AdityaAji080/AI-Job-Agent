@@ -388,3 +388,14 @@ def test_packets_rebuilt_when_bank_changes_unless_decided(tmp_path, status, rebu
     path.write_text(json.dumps({"status": status, "bank": "old"}))
     assert packet._stale(path, "new") is rebuilt
     assert packet._stale(path, "old") is False
+
+
+def test_short_years_allowed_when_the_full_year_is_in_the_cv():
+    nums = draft.allowed_numbers({"experience": [{"dates": "2021 - 2026"}]}, {}, {})
+    assert {"2021", "21", "26"} <= nums
+
+
+def test_bank_hash_changes_with_answers_version(monkeypatch):
+    before = packet.bank_hash({"a": 1})
+    monkeypatch.setattr(packet, "ANSWERS_VERSION", packet.ANSWERS_VERSION + 1)
+    assert packet.bank_hash({"a": 1}) != before
