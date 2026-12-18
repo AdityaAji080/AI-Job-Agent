@@ -26,13 +26,16 @@ legal: {non_compete: false}
 self_identification: {gender: [I do not wish to answer, Decline]}
 education:
   schools:
-    - {school: [Example University, EU], degree: ["Master's Degree", Masters]}
+    - {school: [Example University, EU], degree: ["Master's Degree", Masters], discipline: [Artificial Intelligence], start_year: 2025, end_year: 2026}
+    - {school: [Sample College], degree: ["Bachelor's Degree"], discipline: [Computer Engineering], start_year: 2017, end_year: 2022}
 """
 SOURCE = """
 name: Jane Doe
 contact: {email: a@example.com, phone: "+1 555-010-0100", linkedin: "linkedin.com/in/jane-doe"}
 experience:
-  - {id: x, org: Other Co, title: Engineer, location: "Halifax, Canada", bullets: []}
+  - {id: x, org: Other Co, title: Engineer, location: "Halifax, Canada", dates: "April 2022 – May 2024",
+     bullets: [{id: a, text: Ran the cranes.}]}
+  - {id: y, org: Port Ltd, title: Intern, location: "Nova Scotia, Canada", dates: "January 2020 – August 2020", bullets: []}
 """
 
 
@@ -167,9 +170,16 @@ def test_read_then_apply_on_the_stand_in(home, page):
                                     load_bank(home / "profile" / "answers.yaml"), None)
     assert answers["My Information|phoneType"].value == "Personal Primary"
     assert answers["My Information|countryPhoneCode"].value == "Canada"
-    assert answers["My Experience|jobTitle"].source == "page"       # kept as Workday filled it
+    # work history and education from the CV source and bank, block by block
+    assert answers["My Experience|jobTitle"].value == "Engineer"
+    assert answers["My Experience|companyName#2"].value == "Port Ltd"      # a second block was added
+    assert answers["My Experience|startDate"].value == "04/2022"
+    assert answers["My Experience|roleDescription"].value == "- Ran the cranes."
     assert answers["My Experience|degree"].value.startswith("(Master's Degree")
+    assert answers["My Experience|degree#2"].value.startswith("(Bachelor's Degree")
     assert answers["My Experience|schoolName"].value == "Example University"
+    assert answers["My Experience|fieldOfStudy#2"].value == "Computer Engineering"
+    assert answers["My Experience|firstYearAttended"].value == "2025"
     assert answers["My Experience|location"].value == "Halifax, Canada"   # the job's place, from the CV
     assert answers["My Experience|linkedInAccount"].value == "https://www.linkedin.com/in/jane-doe"
     answers["Application Questions|q2"] = Answer("Your models.", "written")
@@ -202,3 +212,18 @@ def test_read_then_apply_on_the_stand_in(home, page):
     page.evaluate("sessionStorage.setItem('wd', JSON.stringify({...JSON.parse(sessionStorage.getItem('wd')), view: 'job', step: 0}))")
     res = workday.run_job(page, built, True, "apply", shots)
     assert res.status == runner.SUBMITTED, res.problems
+
+
+def test_lone_consent_checkbox():
+    """A lone terms checkbox gets the bank's "I agree" on the packet, for you to approve,
+    and the read run leaves it unticked."""
+    from jobagent.apply.answers import answer_by_rule
+    from jobagent.apply.forms import Field
+    label = "I have read and consent to the terms and conditions. I confirm the information is true and accurate."
+    f = Field(key="Voluntary Disclosures|acceptTermsAndAgreements", label=label, kind="boolean", required=True,
+              options=[], description="Voluntary Disclosures")
+    a = answer_by_rule(f, {"bank": {"consents": {"privacy_policy": "I agree"}}, "source": {}, "market": "Canada",
+                           "company": "Acme"})
+    assert a.value == "Yes" and a.review
+    assert workday.CONSENT.search(label)
+    assert not workday.CONSENT.search("Are you legally eligible to work in Canada?")
