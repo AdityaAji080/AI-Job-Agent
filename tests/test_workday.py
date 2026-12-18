@@ -1,0 +1,190 @@
+"""Workday: packets, the saved form, and the browser walk-through on a stand-in page
+(tests/fixtures/workday_mock.html, built from the names a real Workday form uses)."""
+import json
+from pathlib import Path
+
+import pytest
+
+from jobagent import config
+from jobagent.apply import packet, runner, workday
+from jobagent.apply.forms import TEXT
+
+URL = "https://acme.wd3.myworkdayjobs.com/External/job/Halifax/ML-Engineer_R1"
+MOCK = Path(__file__).parent / "fixtures" / "workday_mock.html"
+
+BANK = """
+name: {first: Jane, last: Doe}
+phone: {default: "+1 555-010-0100", Canada: "+1 555-010-0100"}
+location:
+  country: {Canada: Canada, default: Singapore}
+address:
+  Canada: {line1: "3 Puncheon Way", city: Bedford, province: Nova Scotia, postal_code: B4B 2L1, country: Canada}
+how_heard: Company careers page
+work_authorization:
+  Canada: {authorized: true, sponsorship: false, status: Canadian citizen}
+legal: {non_compete: false}
+self_identification: {gender: [I do not wish to answer, Decline]}
+"""
+SOURCE = """
+name: Jane_Doe
+contact: {email: a@example.com, phone: "+1 555-010-0100"}
+experience:
+  - {id: x, org: Other Co, title: Engineer, bullets: []}
+"""
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(config, "PROFILE_DIR", tmp_path / "profile")
+    monkeypatch.setattr(config, "CV_SOURCE_PATH", tmp_path / "profile" / "cv_source.yaml")
+    (tmp_path / "data" / "packets").mkdir(parents=True)
+    (tmp_path / "profile").mkdir()
+    (tmp_path / "profile" / "answers.yaml").write_text(BANK)
+    (tmp_path / "profile" / "cv_source.yaml").write_text(SOURCE)
+    (tmp_path / "data" / "applications").mkdir()
+    (tmp_path / "data" / "applications" / "Jane_CV.pdf").write_bytes(b"%PDF-1.4\n")
+    monkeypatch.setenv(workday.PASSWORD_ENV, "Secret-pw1")
+    return tmp_path
+
+
+def test_workday_urls():
+    assert workday.is_workday(URL)
+    assert not workday.is_workday("https://jobs.lever.co/x/1")
+    assert workday.job_url(URL + "/apply/applyManually") == URL
+    assert workday.host(URL) == "acme.wd3.myworkdayjobs.com"
+
+
+def test_phone_split_where_the_page_asks_for_the_code():
+    assert workday.phone_parts("+1 555-010-0100") == ("+1", "5550100100")
+    labels = ["Country Phone Code", "Phone Number"]
+    assert workday.page_value("Phone Number", "+65 8000 0000", labels) == "80000000"
+    assert workday.page_value("Phone Number", "+65 8000 0000", ["Phone Number"]) == "+65 8000 0000"
+
+
+def test_password_rules():
+    assert workday.strong_enough("Secret-pw1")
+    assert not workday.strong_enough("secretpw1")
+
+
+def test_save_read_merges_and_marks_new_questions(home):
+    a = {"key": "My Information|City", "label": "City", "kind": TEXT, "required": True, "options": [],
+         "step": "My Information", "group": "application", "value": "", "control": "text"}
+    workday.save_read("j1", URL, [a], ["My Information"], False)
+    first = workday.load_saved("j1")["read_at"]
+    workday.save_read("j1", URL, [dict(a)], ["My Information"], False)
+    assert workday.load_saved("j1")["read_at"] == first          # nothing new
+    b = {**a, "key": "Application Questions|Why?", "label": "Why?", "step": "Application Questions"}
+    workday.save_read("j1", URL, [b], ["Application Questions"], True)
+    saved = workday.load_saved("j1")
+    assert [f["key"] for f in saved["fields"]] == [a["key"], b["key"]] and saved["complete"]
+    form = workday.load_form("j1", URL)
+    assert form.portal == "workday" and [f.label for f in form.fields] == ["City", "Why?"]
+
+
+def test_unread_workday_packet_and_rebuild(home):
+    job = {"url": URL, "company": "Acme", "role": "ML", "market": "Canada", "cv": "applications/Jane_CV.pdf"}
+    p = packet.build(job, None, {}, [workday.NOT_READ])
+    p["portal"], p["apply_url"] = workday.PORTAL, workday.job_url(URL)
+    packet.save(p)
+    path = packet.packets_dir() / f"{p['id']}.json"
+    assert not packet._stale(path, "")                          # nothing read yet
+    assert [q["id"] for q in runner.read_queue()] == [p["id"]]
+    assert runner.queue() == []                                 # not approved: nothing to send
+    workday.save_read(p["id"], URL, [{"key": "My Information|City", "label": "City", "kind": TEXT,
+                                      "required": True, "step": "My Information"}], ["My Information"], False)
+    assert packet._stale(path, "")                              # questions read: rebuild
+
+
+def test_old_by_hand_workday_packet_is_rebuilt_and_read(home):
+    job = {"url": URL, "company": "Acme", "role": "ML"}
+    p = packet.build(job, None, {}, ["portal not covered: apply by hand"])
+    packet.save(p)
+    assert packet._stale(packet.packets_dir() / f"{p['id']}.json", "")
+    got = runner.read_queue()
+    assert [q["id"] for q in got] == [p["id"]] and got[0]["portal"] == "workday"
+    assert got[0]["problems"] == [workday.NOT_READ]
+
+
+# ---------------------------------------------------------------- in a browser
+
+def _browser():
+    pw = pytest.importorskip("playwright.sync_api")
+    try:
+        p = pw.sync_playwright().start()
+        b = p.chromium.launch()
+    except Exception as e:  # noqa: BLE001
+        pytest.skip(f"no browser: {e}")
+    return p, b
+
+
+@pytest.fixture
+def page():
+    p, b = _browser()
+    pg = b.new_page()
+    html = MOCK.read_text(encoding="utf-8")
+    pg.route("https://acme.wd3.myworkdayjobs.com/**", lambda r: r.fulfill(body=html, content_type="text/html"))
+    yield pg
+    b.close()
+    p.stop()
+
+
+def _packet(home):
+    job = {"url": URL, "company": "Acme", "role": "ML", "market": "Canada", "cv": "applications/Jane_CV.pdf"}
+    p = packet.build(job, None, {}, [workday.NOT_READ])
+    p.update(portal=workday.PORTAL, apply_url=URL, files={"cv": "applications/Jane_CV.pdf", "cover_letter": ""})
+    packet.save(p)
+    return p
+
+
+def test_read_then_apply_on_the_stand_in(home, page):
+    p = _packet(home)
+    shots = home / "data" / "runs" / "t"
+    res = workday.run_job(page, p, False, "read", shots)
+    assert res.status == "read"
+    # the bank filled My Information and the CV went in, so the read reached the questions
+    assert any("Application Questions" in x for x in res.problems), res.problems
+    saved = workday.load_saved(p["id"])
+    keys = {f["key"] for f in saved["fields"]}
+    assert "Application Questions|Why do you want to work at Acme?" in keys
+    assert "My Information|Country" in keys
+    country = next(f for f in saved["fields"] if f["key"] == "My Information|Country")
+    assert country["options"] == ["Canada", "India", "Singapore"]
+    assert json.loads((home / "data" / "workday_accounts.json").read_text())["acme.wd3.myworkdayjobs.com"]["verified"]
+
+    # the packet as `prepare` builds it, with answers for the questions it found
+    form = workday.load_form(p["id"], URL)
+    from jobagent.apply.answers import Answer, load_bank
+    from jobagent.cv.content import load_source
+    job = {"url": URL, "company": "Acme", "market": "Canada", "cv": "applications/Jane_CV.pdf"}
+    answers, _ = packet.answer_form(form, job, load_source(config.CV_SOURCE_PATH),
+                                    load_bank(home / "profile" / "answers.yaml"), None)
+    assert answers["My Information|Phone Device Type"].value == "Mobile"
+    assert answers["My Information|Country Phone Code"].value == "Canada"
+    assert answers["My Experience|Job Title"].source == "page"       # kept as Workday filled it
+    answers["Application Questions|Why do you want to work at Acme?"] = Answer("Your models.", "written")
+    answers["Application Questions|Are you legally authorized to work in Canada?"] = Answer("Yes", "bank")
+    answers["Application Questions|Do you have a non-compete?"] = Answer("No", "bank")
+    built = packet.build(job, form, answers, [])
+    built.update(status=packet.APPROVED, approved_at="2026-12-18T10:00:00Z",
+                 files={"cv": "applications/Jane_CV.pdf", "cover_letter": ""})
+    packet.save(built)
+
+    # applying: a page with questions the packet doesn't have stops it (Voluntary Disclosures)
+    page.evaluate("sessionStorage.setItem('wd', JSON.stringify({...JSON.parse(sessionStorage.getItem('wd')), view: 'job', step: 0}))")
+    res = workday.run_job(page, built, True, "apply", shots)
+    assert res.status == runner.STOPPED and not res.pressed_submit
+    assert workday.NEW_QUESTIONS in res.problems, res.problems
+    assert any("Terms and Conditions" in x or "consent" in x for x in res.problems)
+    ok = {r.label: r.ok for r in res.fields}
+    assert ok["Phone Number"] and ok["Country"] and ok["Why do you want to work at Acme?"], res.fields
+
+    # answered and approved again: it goes through to the confirmation
+    form = workday.load_form(p["id"], URL)
+    keys = {f.key for f in form.fields}
+    consent = next(k for k in keys if k.startswith("Voluntary Disclosures|") and "consent" in k.lower())
+    built["fields"] = [*built["fields"], {"key": consent, "label": consent.split("|")[1], "kind": "boolean",
+                                          "required": True, "answer": {"value": "Yes", "source": "you"}}]
+    page.evaluate("sessionStorage.setItem('wd', JSON.stringify({...JSON.parse(sessionStorage.getItem('wd')), view: 'job', step: 0}))")
+    res = workday.run_job(page, built, True, "apply", shots)
+    assert res.status == runner.SUBMITTED, res.problems

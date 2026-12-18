@@ -1,0 +1,851 @@
+"""Workday applications, which need an account at each employer and show their questions
+only to a signed-in applicant, one page at a time.
+
+So a Workday job takes two runs of the runner on your PC:
+
+  1. read   The runner signs in (creating the account the first time, with your email and
+            the one Workday password kept on your PC), walks the application's pages and
+            saves every question it finds to data/forms/<job id>.json. Pages are filled
+            only with facts from the answer bank (name, address, phone, your CV), so that
+            Next takes it to the following page; nothing is ever submitted in this run.
+            The next packet update (`apply prepare`) turns the saved questions into a
+            normal packet for you to approve on the tracker page.
+  2. apply  Once approved, the runner fills every page from the packet, reads each field
+            back and, with --submit, presses Submit on the Review page.
+
+A page with a question the packet doesn't know stops the job: the question is added to
+the saved form and the packet is rebuilt for you to approve again. A captcha, an email
+the site wants verified, or a password the site won't take stops it too, and in a
+visible browser the window is left open for you. The runner never tries to get past a
+captcha: a site that shows one goes to your by-hand list.
+
+The password: `python -m jobagent.apply workday-password` saves it in the Windows
+Credential Manager (through the keyring package), or set JOBAGENT_WORKDAY_PASSWORD. It
+is never written to the data repo. data/workday_accounts.json records only which
+employers have an account, and when it was made.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from .. import config
+from .forms import SELECT, TEXT, Field, Form
+
+PORTAL = "workday"
+KEYRING_SERVICE = "job-agent-workday"
+PASSWORD_ENV = "JOBAGENT_WORKDAY_PASSWORD"
+
+NOT_READ = "Workday: the runner reads this form on your PC first (at the next Apply now); the questions then come here for you to approve"
+READ_NOTE = "Workday: questions read on your PC; this packet is rebuilt with them at the next packet update"
+NEW_QUESTIONS = "Workday showed questions this packet doesn't have: they were saved, and the packet is rebuilt for you to approve again"
+
+_HOST = re.compile(r"^[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com$")
+
+
+def is_workday(url: str) -> bool:
+    return bool(_HOST.match(urlsplit(url.strip()).netloc.lower()))
+
+
+def job_url(url: str) -> str:
+    """The job's own page (an /apply/... address taken back to the posting)."""
+    u = url.strip()
+    return re.sub(r"/apply(/[^?#]*)?(?=$|[?#])", "", u)
+
+
+def host(url: str) -> str:
+    return urlsplit(url.strip()).netloc.lower()
+
+
+# ---------------------------------------------------------------- files
+
+def forms_dir() -> Path:
+    return config.DATA_DIR / "forms"
+
+
+def form_path(job_id: str) -> Path:
+    return forms_dir() / f"{job_id}.json"
+
+
+def accounts_path() -> Path:
+    return config.DATA_DIR / "workday_accounts.json"
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def load_saved(job_id: str) -> dict | None:
+    try:
+        return json.loads(form_path(job_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def load_form(job_id: str, url: str) -> Form | None:
+    """The questions the runner saved for this job, as a Form; None until it has read them."""
+    saved = load_saved(job_id)
+    if not saved or not saved.get("fields"):
+        return None
+    fields = []
+    for f in saved["fields"]:
+        fields.append(Field(key=f["key"], label=f.get("label", ""), kind=f.get("kind", TEXT),
+                            required=bool(f.get("required")), options=list(f.get("options") or []),
+                            description=f.get("step", ""), group=f.get("group", "application")))
+    return Form(PORTAL, job_url(url), fields)
+
+
+def prefilled(job_id: str) -> dict[str, str | list[str]]:
+    """What Workday itself had put in each field when the runner read it (from your CV or
+    your account), by field key."""
+    saved = load_saved(job_id) or {}
+    return {f["key"]: f["value"] for f in saved.get("fields") or [] if f.get("value") not in (None, "", [])}
+
+
+def save_read(job_id: str, url: str, fields: list[dict], steps: list[str], complete: bool) -> Path:
+    """Merge newly seen questions into the saved form: questions seen before keep their
+    place, new ones are added, and read_at changes only when something new was seen."""
+    old = load_saved(job_id) or {}
+    by_key = {f["key"]: f for f in old.get("fields") or []}
+    new = False
+    for f in fields:
+        keep = {k: f.get(k) for k in ("key", "label", "kind", "required", "options", "step", "group", "value", "control")}
+        if f["key"] not in by_key:
+            new = True
+        elif any(by_key[f["key"]].get(k) != keep.get(k) for k in ("kind", "required", "options")):
+            new = True
+        by_key[f["key"]] = keep
+    out = {"portal": PORTAL, "url": job_url(url), "steps": list(dict.fromkeys((old.get("steps") or []) + steps)),
+           "complete": bool(complete or old.get("complete")),
+           "read_at": now() if new or not old else old.get("read_at", now()),
+           "fields": list(by_key.values())}
+    path = form_path(job_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    return path
+
+
+def accounts() -> dict:
+    try:
+        return json.loads(accounts_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def note_account(site: str, **kw) -> None:
+    acc = accounts()
+    entry = acc.setdefault(site, {})
+    entry.update(kw)
+    accounts_path().parent.mkdir(parents=True, exist_ok=True)
+    accounts_path().write_text(json.dumps(acc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
+# ---------------------------------------------------------------- the password
+
+def password(email: str) -> str | None:
+    v = os.environ.get(PASSWORD_ENV)
+    if v:
+        return v
+    try:
+        import keyring
+        return keyring.get_password(KEYRING_SERVICE, email)
+    except Exception:  # noqa: BLE001  (no keyring package, or no backend)
+        return None
+
+
+PASSWORD_RULES = ("at least 8 characters, with an uppercase letter, a lowercase letter, "
+                  "a number and a special character")
+
+
+def strong_enough(pw: str) -> bool:
+    return (len(pw) >= 8 and re.search(r"[A-Z]", pw) and re.search(r"[a-z]", pw)
+            and re.search(r"\d", pw) and re.search(r"[^A-Za-z0-9]", pw)) is not None
+
+
+def save_password(email: str) -> None:
+    """Ask for the Workday password twice and keep it in the system's credential store."""
+    import getpass
+
+    import keyring
+    print(f"The Workday password for {email}, used at every employer.\n"
+          f"Workday asks for {PASSWORD_RULES}. If you already have Workday accounts, use the same password.")
+    while True:
+        a = getpass.getpass("Password: ")
+        if not strong_enough(a):
+            print("That doesn't meet Workday's rules; try again.")
+            continue
+        if getpass.getpass("Again: ") != a:
+            print("They don't match; try again.")
+            continue
+        break
+    keyring.set_password(KEYRING_SERVICE, email, a)
+    print("Saved in this PC's credential store.")
+
+
+# ---------------------------------------------------------------- answers for Workday's own wording
+
+def phone_parts(number: str) -> tuple[str, str]:
+    """("+1", "5550100100") from "+1 555-010-0100"."""
+    m = re.match(r"\s*(\+\d{1,3})[\s-]*(.*)", str(number))
+    if not m:
+        return "", re.sub(r"\D", "", str(number))
+    return m.group(1), re.sub(r"\D", "", m.group(2))
+
+
+COUNTRY_BY_CODE = {"+1": "Canada", "+65": "Singapore", "+91": "India", "+44": "United Kingdom"}
+
+
+def page_value(label: str, value, labels_on_page: list[str]):
+    """What to put in a Workday field for an answer: the phone number without its country
+    code where the page asks for the code separately."""
+    if re.search(r"phone number", label, re.I) and any(re.search(r"country phone code", x, re.I) for x in labels_on_page):
+        return phone_parts(str(value))[1] or value
+    return value
+
+
+def workday_answer(f: Field, ctx: dict):
+    """Answers for questions every Workday form asks in its own words (None: not one of them)."""
+    from .answers import BANK, Answer, _bank, _by_market
+
+    label = f.label
+    if re.search(r"phone device type", label, re.I):
+        return Answer("Mobile", BANK, note="Workday's phone type")
+    if re.search(r"country phone code", label, re.I):
+        phones = _bank(ctx["bank"], "phone") or {}
+        number = phones.get(ctx.get("market")) or phones.get("default") or ""
+        country = COUNTRY_BY_CODE.get(phone_parts(number)[0])
+        return Answer(country, BANK) if country else None
+    if re.fullmatch(r"\s*country(\s*/\s*territory)?\s*", label, re.I) and f.description.lower().startswith("my information"):
+        country = _by_market(_bank(ctx["bank"], "location", "country"), ctx.get("market", ""))
+        return Answer(country, BANK) if country else None
+    return None
+
+
+# ---------------------------------------------------------------- the browser
+
+# Reads every question on the current page. Each question sits in a block whose
+# data-automation-id starts with "formField-"; the block is tagged with data-ja-key so
+# the runner can find it again. Workday's hidden "beecatcher" box is not a question and
+# is never touched.
+READ_JS = r"""
+() => {
+  const vis = e => !!(e && (e.offsetWidth || e.offsetHeight || e.getClientRects().length));
+  const txt = e => (e ? (e.innerText || e.textContent || '') : '').replace(/\s+/g, ' ').trim();
+  const step = (() => {
+    const s = document.querySelector('[data-automation-id=progressBarActiveStep]');
+    if (!s) return '';
+    const labels = Array.from(s.querySelectorAll('label')).map(txt).filter(t => !/^current step/i.test(t));
+    return labels.length ? labels[labels.length - 1] : txt(s).replace(/^current step \d+ of \d+/i, '').trim();
+  })();
+  const blocks = Array.from(document.querySelectorAll('[data-automation-id^="formField-"]'))
+    .filter(b => vis(b) && !b.querySelector('[data-automation-id^="formField-"]'))
+    .filter(b => !b.querySelector('[data-automation-id=beecatcher]'));
+  const seen = {};
+  const out = [];
+  for (const b of blocks) {
+    const lab = b.querySelector('legend, label');
+    let label = txt(lab).replace(/\s*\*\s*$/, '').trim();
+    const inputs = Array.from(b.querySelectorAll('input, textarea, button[aria-haspopup=listbox]')).filter(i => i.type !== 'hidden');
+    if (!label && inputs[0]) label = (inputs[0].getAttribute('aria-label') || '').trim();
+    if (!label) continue;
+    const required = /\*/.test(txt(lab)) || !!b.querySelector('[aria-required=true], [required]');
+    let control = 'text', kind = 'text', value = '', options = [];
+    const file = b.querySelector('input[type=file]');
+    const listbox = b.querySelector('button[aria-haspopup=listbox]');
+    const prompt = b.querySelector('[data-automation-id=multiselectInputContainer], [data-uxi-widget-type=selectinput], input[data-automation-id=searchBox]');
+    const radios = Array.from(b.querySelectorAll('input[type=radio]'));
+    const boxes = Array.from(b.querySelectorAll('input[type=checkbox]'));
+    const dates = b.querySelectorAll('[data-automation-id^=dateSection][data-automation-id$=-input], input[data-automation-id^=dateSection]');
+    // an option's own label (the last one naming it: the question's label can name it too)
+    const optLabel = i => (txt((i.labels && i.labels[i.labels.length - 1]) || i.closest('label'))
+                           || i.getAttribute('aria-label') || i.value || '').replace(/\s*\*\s*$/, '');
+    if (file) {
+      control = 'file'; kind = 'file';
+      value = Array.from(b.querySelectorAll('[data-automation-id=file-upload-item-name], [data-automation-id$=fileName]')).map(txt).join(', ');
+    } else if (listbox) {
+      control = 'listbox'; kind = 'select';
+      value = txt(listbox); if (/^select one$/i.test(value)) value = '';
+    } else if (prompt) {
+      control = 'prompt'; kind = 'text';   // a search box: the answer is typed, then its option picked
+      const chosen = Array.from(b.querySelectorAll('[data-automation-id=selectedItem], [data-automation-id=selectedItemList] li')).map(txt).filter(Boolean);
+      value = chosen.length > 1 ? chosen : (chosen[0] || '');
+      if (chosen.length > 1) kind = 'multi_select';
+    } else if (radios.length) {
+      control = 'radio'; kind = 'select';
+      options = radios.map(optLabel);
+      const on = radios.find(r => r.checked); value = on ? optLabel(on) : '';
+    } else if (boxes.length > 1) {
+      control = 'checkboxes'; kind = 'multi_select';
+      options = boxes.map(optLabel);
+      value = boxes.filter(x => x.checked).map(optLabel);
+    } else if (boxes.length === 1) {
+      control = 'checkbox'; kind = 'boolean'; options = ['Yes', 'No'];
+      value = boxes[0].checked ? 'Yes' : '';
+      const own = optLabel(boxes[0]);
+      if (own && own !== label && own.length > label.length) label = own;
+    } else if (dates.length) {
+      control = 'date'; kind = 'text';
+      value = Array.from(dates).map(d => d.value).filter(Boolean).join('/');
+    } else if (b.querySelector('textarea')) {
+      control = 'textarea'; kind = 'long_text'; value = b.querySelector('textarea').value;
+    } else {
+      const i = b.querySelector('input:not([type=hidden])');
+      if (!i) continue;
+      value = i.value;
+    }
+    let key = step + '|' + label;
+    seen[key] = (seen[key] || 0) + 1;
+    if (seen[key] > 1) key += '#' + seen[key];
+    b.setAttribute('data-ja-key', key);
+    out.push({key, label, kind, control, required, options, value, step,
+              aid: b.getAttribute('data-automation-id')});
+  }
+  return {step, fields: out};
+}
+"""
+
+NEXT_BUTTONS = ("[data-automation-id=pageFooterNextButton]", "[data-automation-id=bottom-navigation-next-button]",
+                "button:has-text('Save and Continue')", "button:has-text('Next')")
+ERRORS = "[data-automation-id=errorBanner], [data-automation-id=errorMessage], [data-automation-id=inputAlert]"
+VERIFY_EMAIL = re.compile(r"verify your (email|account)|verification (email|link)|check your (email|inbox)|"
+                          r"activate your account|account (is )?not (yet )?(verified|activated)", re.I)
+BAD_LOGIN = re.compile(r"wrong email address or password|invalid (email|user ?name|credentials)|"
+                       r"incorrect (email|password)|password is incorrect|account (is )?locked", re.I)
+ACCOUNT_EXISTS = re.compile(r"already (exists|in use|registered)|an account .{0,30}already", re.I)
+REVIEW_STEP = re.compile(r"^\s*review\s*$", re.I)
+
+
+class Workday:
+    """One Workday application in a Playwright page."""
+
+    def __init__(self, page, log=print):
+        self.page = page
+        self.log = log
+
+    # ------------------------------------------------------------ clicking
+
+    def click(self, loc) -> None:
+        """Workday covers many buttons with its own "click_filter" layer, which is the part
+        that takes the click: click that when it's there."""
+        flt = loc.locator("xpath=preceding-sibling::*[@data-automation-id='click_filter'][1]")
+        if flt.count() and flt.first.is_visible():
+            flt.first.click()
+            return
+        loc.click()
+
+    def by_aid(self, aid: str):
+        return self.page.locator(f"[data-automation-id={_q(aid)}]")
+
+    def visible(self, aid: str) -> bool:
+        loc = self.by_aid(aid)
+        try:
+            return loc.count() > 0 and loc.first.is_visible()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def body(self) -> str:
+        try:
+            return self.page.inner_text("body")
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def settle(self, ms: int = 1500) -> None:
+        try:
+            self.page.wait_for_load_state("networkidle", timeout=8000)
+        except Exception:  # noqa: BLE001
+            pass
+        self.page.wait_for_timeout(ms)
+
+    # ------------------------------------------------------------ getting to the form
+
+    def open(self, url: str) -> bool:
+        """The job page, then Apply, then "Autofill with Resume" (Workday reads your CV into
+        the experience page), else "Apply Manually". True once the sign-in or first page shows."""
+        page = self.page
+        page.goto(job_url(url), wait_until="domcontentloaded", timeout=45000)
+        self.settle()
+        if self.visible("legalNoticeAcceptButton"):
+            self.click(self.by_aid("legalNoticeAcceptButton"))
+        apply = self.by_aid("adventureButton")
+        if not apply.count():
+            return False
+        self.click(apply.first)
+        self.page.wait_for_timeout(2500)
+        for choice in ("autofillWithResume", "applyManually", "useMyLastApplication"):
+            if self.visible(choice):
+                self.click(self.by_aid(choice).first)
+                break
+        self.settle(2500)
+        return self.signed_out() or self.step() != ""
+
+    def signed_out(self) -> bool:
+        return any(self.visible(a) for a in ("createAccountSubmitButton", "signInSubmitButton"))
+
+    def step(self) -> str:
+        try:
+            return self.page.evaluate(READ_JS)["step"]
+        except Exception:  # noqa: BLE001
+            return ""
+
+    def sign_in(self, email: str, pw: str, site: str) -> str:
+        """"ok", or why not: "captcha", "verify_email", "bad_password" or "error: ..."."""
+        from .runner import CAPTCHA_FRAMES
+        known = accounts().get(site, {}).get("created_at")
+        for attempt in range(3):
+            if not self.signed_out():
+                return "ok"
+            if self.page.locator(CAPTCHA_FRAMES).count() and self.page.locator(CAPTCHA_FRAMES).first.is_visible():
+                return "captcha"
+            creating = self.visible("createAccountSubmitButton")
+            if creating and (known or attempt > 0):
+                self.click(self.by_aid("signInLink").first)
+                self.page.wait_for_timeout(1500)
+                creating = False
+            elif not creating and not known and attempt == 0 and self.visible("createAccountLink"):
+                self.click(self.by_aid("createAccountLink").first)
+                self.page.wait_for_timeout(1500)
+                creating = True
+            self.by_aid("email").first.fill(email)
+            self.by_aid("password").first.fill(pw)
+            if creating:
+                self.by_aid("verifyPassword").first.fill(pw)
+                box = self.by_aid("createAccountCheckbox")
+                if box.count() and not box.first.is_checked():
+                    box.first.check(force=True)
+                self.click(self.by_aid("createAccountSubmitButton").first)
+            else:
+                self.click(self.by_aid("signInSubmitButton").first)
+            self.settle(3000)
+            text = self.body()
+            if creating and ACCOUNT_EXISTS.search(text):
+                known = True        # made earlier, by hand: sign in instead
+                continue
+            if self.page.locator(CAPTCHA_FRAMES).count() and self.page.locator(CAPTCHA_FRAMES).first.is_visible():
+                return "captcha"
+            if VERIFY_EMAIL.search(text):
+                note_account(site, created_at=accounts().get(site, {}).get("created_at") or now(), verified=False)
+                return "verify_email"
+            if BAD_LOGIN.search(text):
+                return "bad_password"
+            if not self.signed_out():
+                if creating:
+                    note_account(site, created_at=now(), verified=True)
+                elif not accounts().get(site, {}).get("verified"):
+                    note_account(site, created_at=accounts().get(site, {}).get("created_at") or now(), verified=True)
+                self.settle()
+                return "ok"
+            errs = self.errors()
+            if errs:
+                return "error: " + "; ".join(errs)[:200]
+        return "error: still on the sign-in page"
+
+    # ------------------------------------------------------------ the pages
+
+    def read(self) -> tuple[str, list[dict]]:
+        got = self.page.evaluate(READ_JS)
+        return got["step"], got["fields"]
+
+    def block(self, key: str):
+        loc = self.page.locator(f"[data-ja-key={_q(key)}]").first
+        if not loc.count():
+            self.page.evaluate(READ_JS)     # the page redrew its blocks: tag them again
+            loc = self.page.locator(f"[data-ja-key={_q(key)}]").first
+        return loc
+
+    def options(self) -> list:
+        loc = self.page.locator("[data-automation-id=promptOption], [role=listbox] [role=option], [role=option]")
+        return loc.locator("visible=true")
+
+    def list_options(self, f: dict) -> list[str]:
+        """The choices of a dropdown, read by opening it (and closing it again)."""
+        if f["control"] != "listbox":
+            return f.get("options") or []
+        btn = self.block(f["key"]).locator("button[aria-haspopup=listbox]").first
+        try:
+            btn.click()
+            self.page.wait_for_timeout(700)
+            texts = [t.strip() for t in self.options().all_text_contents() if t.strip()]
+        finally:
+            self.page.keyboard.press("Escape")
+            self.page.wait_for_timeout(200)
+        return [t for t in texts if not re.fullmatch(r"select one", t, re.I)]
+
+    def fill(self, f: dict, value) -> str:
+        """Put one answer in; returns a note when something was off ("" if fine)."""
+        from .runner import best_option, file_path
+        b = self.block(f["key"])
+        if not b.count():
+            return "field not found on the page"
+        values = [str(v) for v in value] if isinstance(value, list) else [str(value)]
+        c = f["control"]
+        if c == "file":
+            path = file_path(values[0])
+            if not path.exists():
+                return f"file missing: {path.name}"
+            if f.get("value") and Path(values[0]).name.lower() in str(f["value"]).lower():
+                return ""
+            b.locator("input[type=file]").first.set_input_files(str(path))
+            self.page.wait_for_timeout(2500)
+            return ""
+        if c == "listbox":
+            btn = b.locator("button[aria-haspopup=listbox]").first
+            btn.click()
+            self.page.wait_for_timeout(700)
+            opts = self.options()
+            texts = [t.strip() for t in opts.all_text_contents()]
+            i = best_option(texts, values[0], f["kind"])
+            if i is None:
+                self.page.keyboard.press("Escape")
+                return f"no option {values[0]!r} in the list"
+            opts.nth(i).click()
+            self.page.wait_for_timeout(500)
+            return ""
+        if c == "prompt":
+            box = b.locator("input").first
+            for v in values:
+                box.click()
+                box.fill("")
+                box.type(v, delay=30)
+                self.page.keyboard.press("Enter")
+                picked = False
+                deadline = time.time() + 5
+                while time.time() < deadline and not picked:
+                    self.page.wait_for_timeout(500)
+                    opts = self.options()
+                    texts = [t.strip() for t in opts.all_text_contents()]
+                    i = best_option(texts, v, SELECT)
+                    if i is not None:
+                        opts.nth(i).click()
+                        picked = True
+                if not picked:
+                    self.page.keyboard.press("Escape")
+                    return f"no option matching {v!r} in the list"
+                self.page.wait_for_timeout(500)
+            return ""
+        if c == "radio":
+            labels = f.get("options") or []
+            i = best_option(labels, values[0], SELECT)
+            if i is None:
+                return f"option {values[0]!r} not found"
+            b.locator("input[type=radio]").nth(i).check(force=True)
+            return ""
+        if c == "checkboxes":
+            labels = f.get("options") or []
+            boxes = b.locator("input[type=checkbox]")
+            for v in values:
+                i = best_option(labels, v, SELECT)
+                if i is None:
+                    return f"option {v!r} not found"
+                boxes.nth(i).check(force=True)
+            return ""
+        if c == "checkbox":
+            yes = re.match(r"\s*(yes|true|i (agree|accept|consent|acknowledge|confirm)|agree|accept)", values[0], re.I)
+            box = b.locator("input[type=checkbox]").first
+            if yes:
+                box.check(force=True)
+            elif box.is_checked():
+                box.uncheck(force=True)
+            return ""
+        if c == "date":
+            text = values[0]
+            if not re.match(r"\d", text):
+                if not re.search(r"immediate|asap|as soon|now|today", text, re.I):
+                    return "date field: the answer isn't a date"
+                text = datetime.now().strftime("%m/%d/%Y")
+            parts = re.split(r"[/.-]", text)
+            inputs = b.locator("input[data-automation-id^=dateSection], [data-automation-id^=dateSection] input")
+            if inputs.count() >= len(parts):
+                for i, part in enumerate(parts):
+                    inputs.nth(i).click()
+                    inputs.nth(i).type(part, delay=40)
+            else:
+                inputs.first.click()
+                inputs.first.type(re.sub(r"\D", "", text), delay=40)
+            return ""
+        box = b.locator("textarea" if c == "textarea" else "input:not([type=hidden])").first
+        box.fill(values[0])
+        box.press("Tab")
+        return ""
+
+    def errors(self) -> list[str]:
+        try:
+            loc = self.page.locator(ERRORS).locator("visible=true")
+            return [t.strip() for t in loc.all_inner_texts() if t.strip()][:6]
+        except Exception:  # noqa: BLE001
+            return []
+
+    def next_button(self):
+        for sel in NEXT_BUTTONS:
+            loc = self.page.locator(sel)
+            if loc.count() and loc.first.is_visible():
+                return loc.first
+        return None
+
+    def next(self) -> list[str]:
+        """Press Save and Continue / Next. Returns the page's error messages ([] if it moved on)."""
+        before = self.step()
+        btn = self.next_button()
+        if btn is None:
+            return ["no Next button on the page"]
+        self.click(btn)
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            self.page.wait_for_timeout(700)
+            if self.step() != before:
+                self.settle(800)
+                return []
+            errs = self.errors()
+            if errs:
+                return errs
+        return self.errors() or ["the page didn't move on after Next"]
+
+    def at_review(self) -> bool:
+        return bool(REVIEW_STEP.match(self.step()))
+
+    def submit_button(self):
+        for sel in ("[data-automation-id=pageFooterNextButton]", "[data-automation-id=bottom-navigation-next-button]",
+                    "button:has-text('Submit')"):
+            loc = self.page.locator(sel)
+            if loc.count() and loc.first.is_visible() and re.search(r"submit", loc.first.inner_text(), re.I):
+                return loc.first
+        return None
+
+
+def _q(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def group_of(step: str) -> str:
+    return "eeo" if re.search(r"voluntary|self.?identif|disclosure", step, re.I) else "application"
+
+
+# ---------------------------------------------------------------- one job
+
+def _rule_answers(fields: list[dict], p: dict) -> dict[str, object]:
+    """Answers from the bank alone, for the read run (no model, nothing written)."""
+    from ..cv.content import load_source
+    from .answers import Answer, answer_by_rule, load_bank
+    from .packet import bank_path, learned_path
+    try:
+        source = load_source(config.CV_SOURCE_PATH)
+    except Exception:  # noqa: BLE001
+        source = {}
+    bank = load_bank(bank_path(), learned_path())
+    files = p.get("files") or {}
+    ctx = {"bank": bank, "source": source, "market": p.get("market", ""), "company": p.get("company", ""),
+           "cv": files.get("cv", ""),
+           "letter": files.get("cover_letter", "") if str(files.get("cover_letter", "")).endswith(".pdf") else ""}
+    out = {}
+    for f in fields:
+        fld = Field(key=f["key"], label=f["label"], kind=f["kind"], required=f["required"],
+                    options=f.get("options") or [], description=f.get("step", ""), group=group_of(f.get("step", "")))
+        try:
+            a = workday_answer(fld, ctx) or answer_by_rule(fld, ctx)
+        except Exception:  # noqa: BLE001
+            a = None
+        if isinstance(a, Answer) and a.value not in (None, "", []):
+            out[f["key"]] = a.value
+    return out
+
+
+def run_job(page, p: dict, submit: bool, mode: str, shots: Path, log=print, keep_html: bool = False):
+    """Read (mode "read") or fill and maybe submit (mode "apply") one Workday application.
+    Returns the runner's RunResult."""
+    from ..cv.content import load_source
+    from . import runner
+    from .runner import FAILED, FILLED, STOPPED, SUBMITTED, FieldResult, RunResult
+
+    res = RunResult(id=p["id"], company=p.get("company", ""), role=p.get("role", ""), status=FAILED,
+                    at=runner.now(), submit=submit and mode == "apply", url=p.get("apply_url") or p.get("url", ""))
+    wd = Workday(page, log)
+    try:
+        email = (load_source(config.CV_SOURCE_PATH).get("contact") or {}).get("email", "")
+    except Exception:  # noqa: BLE001
+        email = ""
+    pw = password(email) if email else None
+    if not pw:
+        res.problems.append("no Workday password saved on this PC: run `python -m jobagent.apply workday-password` once")
+        res.status = STOPPED
+        return res
+    if not wd.open(res.url):
+        res.problems.append("the Workday application didn't open (closed posting?)")
+        return res
+    site = host(res.url)
+    how = wd.sign_in(email, pw, site)
+    if how != "ok":
+        res.problems.append({
+            "captcha": "Workday showed a captcha at sign-in: apply in your own browser",
+            "verify_email": f"{p.get('company') or site} sent you an email to verify your Workday account: "
+                            "click its link, then run again",
+            "bad_password": f"{p.get('company') or site}'s Workday didn't take your saved password: "
+                            "reset it there to the same one, or apply by hand",
+        }.get(how, f"Workday sign-in: {how}"))
+        res.status = STOPPED
+        return res
+
+    packet_fields = {f["key"]: f for f in p.get("fields") or []}
+    answers = {k: runner.wanted_value(f) for k, f in packet_fields.items() if runner.wanted_value(f) is not None}
+    if mode == "read":
+        answers = {}            # filled per page from the bank, below
+    seen: list[dict] = []
+    steps: list[str] = []
+    shots.mkdir(parents=True, exist_ok=True)
+    complete = False
+    for _ in range(12):
+        step, fields = wd.read()
+        if not step:
+            res.problems.append("couldn't tell which Workday page this is")
+            break
+        steps.append(step)
+        if keep_html:
+            try:
+                (shots / f"{p['id']}-{len(steps)}.html").write_text(page.content(), encoding="utf-8")
+            except Exception:  # noqa: BLE001
+                pass
+        if REVIEW_STEP.match(step):
+            complete = True
+            break
+        for f in fields:
+            f["group"] = group_of(step)
+            if f["control"] == "listbox" and not f.get("options"):
+                try:
+                    f["options"] = wd.list_options(f)
+                except Exception:  # noqa: BLE001
+                    f["options"] = []
+        seen += fields
+        todo = _rule_answers(fields, p) if mode == "read" else answers
+        labels = [f["label"] for f in fields]
+        unknown: list[str] = []
+        page_results: list[tuple[dict, FieldResult]] = []
+        done: set[str] = set()
+        # two passes: an answer can bring up a follow-up question below it
+        for _pass in range(2):
+            if _pass:
+                page.wait_for_timeout(600)
+                _, fields = wd.read()
+                new = [f for f in fields if f["key"] not in {x["key"] for x in seen}]
+                for f in new:
+                    f["group"] = group_of(step)
+                    if f["control"] == "listbox" and not f.get("options"):
+                        try:
+                            f["options"] = wd.list_options(f)
+                        except Exception:  # noqa: BLE001
+                            f["options"] = []
+                seen += new
+                if mode == "read":
+                    todo = {**todo, **_rule_answers(new, p)}
+                labels = [f["label"] for f in fields]
+            for f in fields:
+                if f["key"] in done:
+                    continue
+                if f["key"] not in todo:
+                    if mode == "apply" and f["key"] not in packet_fields and f["required"] \
+                            and f.get("value") in ("", [], None) and f["label"] not in unknown:
+                        unknown.append(f["label"])
+                    continue
+                done.add(f["key"])
+                value = page_value(f["label"], todo[f["key"]], labels)
+                try:
+                    note = wd.fill(f, value)
+                except Exception as e:  # noqa: BLE001
+                    note = f"couldn't fill: {type(e).__name__}: {str(e).splitlines()[0][:120]}"
+                page_results.append((f, FieldResult(f["key"], f["label"], todo[f["key"]], note=note)))
+                if os.environ.get("JOBAGENT_WORKDAY_DEBUG"):
+                    log(f"    {time.strftime('%M:%S')} {f['key']} <- {value!r}: {note or 'ok'}")
+        page.wait_for_timeout(500)
+        _, now_fields = wd.read()
+        got = {a["key"]: a for a in now_fields}
+        for f, r in page_results:
+            a = got.get(f["key"])
+            r.got = a["value"] if a else ""
+            kind = (packet_fields.get(f["key"]) or f).get("kind", TEXT)
+            r.ok = not r.note and _same_wd(page_value(f["label"], r.wanted, labels), r.got, kind, a)
+        if mode == "apply":
+            res.fields += [r for _, r in page_results]
+            bad = [r for f, r in page_results if not r.ok and (packet_fields.get(f["key"]) or f).get("required")]
+            if unknown:
+                res.problems.append("questions not in the packet: " + "; ".join(u[:60] for u in unknown[:5]))
+            if bad:
+                res.problems.append(f"{len(bad)} field(s) didn't read back as approved: "
+                                    + "; ".join(r.label[:60] for r in bad[:6]))
+            if unknown or bad:
+                break
+        errs = wd.next()
+        if errs:
+            if mode == "read":
+                res.problems.append(f"stopped on '{step}': " + "; ".join(errs)[:200])
+            else:
+                res.problems.append(f"Workday wouldn't move on from '{step}': " + "; ".join(errs)[:200])
+            break
+    if not complete and not res.problems:
+        res.problems.append("didn't reach the Review page")
+    shot = shots / f"{p['id']}.png"
+    try:
+        page.screenshot(path=str(shot), full_page=True)
+        res.screenshot = str(shot.relative_to(config.DATA_DIR)).replace("\\", "/")
+    except Exception:  # noqa: BLE001
+        pass
+    if seen:
+        for f in seen:
+            f.pop("_value", None)
+            f.pop("_note", None)
+        save_read(p["id"], res.url, seen, steps, complete)
+    if mode == "read":
+        res.status = "read"
+        return res
+    if any(r.startswith("questions not in the packet") for r in res.problems):
+        res.problems.append(NEW_QUESTIONS)
+    if res.problems or not submit:
+        res.status = STOPPED if res.problems else FILLED
+        return res
+    page_obj = runner.Page(page, PORTAL)
+    if page_obj.captcha_showing():
+        res.problems.append("captcha")
+        res.status = STOPPED
+        return res
+    btn = wd.submit_button()
+    if btn is None:
+        res.problems.append("no Submit button on the Review page")
+        res.status = STOPPED
+        return res
+    page_obj.start_url = page.url
+    wd.click(btn)
+    res.pressed_submit = True
+    deadline = time.time() + 40
+    while time.time() < deadline:
+        page.wait_for_timeout(500)
+        if page_obj.confirmed():
+            res.status = SUBMITTED
+            return res
+        errs = wd.errors()
+        if errs:
+            res.problems.append("Workday: " + "; ".join(errs)[:200])
+            res.pressed_submit = False      # it said no: nothing went in
+            break
+    if not res.problems:
+        res.problems.append("no confirmation after submitting")
+    res.status = STOPPED
+    return res
+
+
+def _same_wd(wanted, got, kind: str, block: dict | None) -> bool:
+    from .runner import _norm, best_option, same
+    if same(wanted, got, kind):
+        return True
+    control = (block or {}).get("control")
+    if control == "checkbox":
+        return bool(re.match(r"\s*(yes|true|i |agree|accept)", str(wanted), re.I)) == (got == "Yes")
+    if control == "date":
+        return re.sub(r"\D", "", str(got)) != "" and (not re.match(r"\d", str(wanted))
+                                                      or re.sub(r"\D", "", str(wanted)) == re.sub(r"\D", "", str(got)))
+    if control in ("listbox", "prompt", "radio") and got:
+        # the option picked for the answer ("Canada" -> "Canada (+1)")
+        return best_option([str(got)], str(wanted), SELECT) == 0 or _norm(wanted) in _norm(got)
+    if control == "file":
+        return bool(got)
+    return False
