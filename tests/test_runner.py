@@ -86,3 +86,11 @@ def test_best_option_picks_dropdown_entries():
     assert best_option(["Male", "Female", "Decline to self identify"], "Decline To Self Identify") == 2
     assert best_option(["Yes", "No"], "Yes, I am") == 0
     assert best_option(["Male", "Female"], "Malesia") is None
+
+
+def test_location_searches_narrow_down():
+    from jobagent.apply.runner import location_searches
+
+    assert location_searches("Kingston, Ontario, Canada") == [
+        "Kingston", "Kingston, Ontario", "Kingston, Ontario, Canada", "Kingston Canada"]
+    assert location_searches("Singapore") == ["Singapore"]
