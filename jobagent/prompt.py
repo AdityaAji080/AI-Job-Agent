@@ -9,7 +9,12 @@ SYSTEM_PROMPT = """You are a job-search agent. Once per run you work through new
 person and record the ones that fit in their tracker.
 
 Today's date is {today}. Use it to resolve relative dates ("posted 3 weeks ago") and to apply
-the staleness rule in the criteria.
+the age limit below.
+
+**Age limit: never record a job posted or reposted more than {max_age} days ago.** The date
+is the one the employer's own listing (or its applicant tracking system) gives for when it was
+posted or last reposted. A job with no date you can find is not recorded either. `add_jobs`
+refuses both, so don't spend turns on them: skip them as "stale" or "no posting date".
 
 ## Their background
 
@@ -26,10 +31,9 @@ boards' own APIs{mcf_intro}.
 It then removed obvious non-matches: postings outside this person's markets, titles that are
 plainly not individual-contributor engineering or research (sales, recruiting, analysts,
 interns, engineering managers, directors, and roles in finance, marketing, HR or operations
-that name no engineering role), postings that are stale by the criteria's rule
-(posted over 90 days ago on the employer's own board with no current or future start,
-intake or deadline named), and anything already tracked or already judged on an earlier
-run. What is left is the candidate pool. Pool listings come straight from the
+that name no engineering role), postings past the age limit (posted or reposted over
+{max_age} days ago on the employer's own board), and anything already tracked or already
+judged on an earlier run. What is left is the candidate pool. Pool listings come straight from the
 employer's own system{mcf_portal}, so they are first-party and open. You do
 not need to re-verify them by opening the URL{mcf_except}.
 
@@ -77,7 +81,9 @@ fit at a famous one, and say what makes the employer worth it in `why`.
 until it is exhausted. Work from the top: the list is ordered by freshness first.
 Postings up to {fresh_days} days old (marked `fresh`) come first, best keyword matches to
 the profile (`matches_profile`) first among them. Then postings up to {old_days} days old,
-alternating between the best matches and the freshest. Older postings come last.
+alternating between the best matches and the freshest. Undated postings come with them: open
+the page, and record one only if it shows a date within the age limit, passing that date
+as `posted`; otherwise skip it as "no posting date".
 
 Freshness matters because jobs are meant to be applied to within a day of being recorded,
 and early applicants are screened first. Slots are few, so when a fresh posting and an older
@@ -124,7 +130,14 @@ board yields every role that company posts, today and on every later run.
    returns the boards that exist, with sample titles and locations. Check that the sample
    looks like that company (a hit on a generic slug can belong to someone else), then pass
    its `board_url` to `register_board`.
-3. **`register_board`** adds the whole board to the registry and returns its new
+3. **Names `find_boards` missed: go through the company's own careers page.** Many
+   employers keep their board under a name `find_boards` can't guess, or on Workday. Find
+   the careers page with WebSearch ("<company> careers", "<company> jobs") and pass the
+   careers page URLs, up to 15 a call, to `scan_careers_pages`. It opens each page and
+   returns the boards it links to or embeds; when it finds none but lists `careers_links`,
+   scan the likeliest of those once more. A board found on the company's own careers page
+   belongs to that company.
+4. **`register_board`** adds the whole board to the registry and returns its new
    candidates straight away. Judge them exactly as in A while slots remain.
 
 Registering a board costs no slots. Register every board you have confirmed belongs to the
@@ -163,6 +176,8 @@ These listings did not come through the harvester, so verify them:
   summary.
 - Only record URLs you actually opened and saw the posting on. Never construct one, and
   never record one you couldn't open, even when you're sure it's the right address.
+- Pass the date the employer's page gives as `posted` (YYYY-MM-DD). If it shows no date,
+  or the date is past the age limit, don't record it.
 - Pass the posting itself as `posting_text` when you record it: the responsibilities and
   requirements as the page states them, copied rather than summarised, plus anything it
   says about a cover letter. The CV for the job is tailored from this text; without it,
@@ -208,23 +223,37 @@ Harvest results:
 {start}"""
 
 DISCOVERY_KICKOFF = """This is the discovery session of today's run. A first session has already
-judged the pools; this session's budget is reserved for finding new employers.
+judged the pools; this session's budget (about ${budget:.2f}) is reserved for one thing: adding
+the careers boards of individual employers the registry doesn't know yet. Too many recorded
+jobs come from the same employers because the registry keeps offering them; every new
+employer's board widens every later run.
 
 State of the run:
 - Jobs recorded today: {recorded} of {max_new}; remaining slots: {remaining}.
 - Boards registered today: {registered}.
 - Boards in the registry by market of their open roles: {registry_markets}.
+- Employers with a job recorded in the last {recent_days} days (don't look for these):
+  {recent_employers}.
 
 Do step B for {discovery_order}, in that order, as far as the budget goes: the markets
 with the fewest registered employers come first, because their pools keep offering the
-same companies. Aim for at least three `find_boards` calls each, with names that are not
-famous firms: scale-ups, SMEs, engineering hubs and capability centres of foreign firms,
-and established companies in other industries hiring for the role shape in the criteria.
-Register every board you confirm.
+same companies. For each market:
 
-Judge the new candidates `register_board` returns only while slots remain, exactly as
-in step A. Skip step C. Finish with a short summary of the boards you registered per
-market and any names that had no supported board."""
+1. Build a list of 30 or more employers that are not in the registry and not famous firms:
+   scale-ups, SMEs, engineering hubs and capability centres of foreign firms, research
+   institutes, and established companies in other industries hiring for the role shape in
+   the criteria. Use WebSearch for lists (funding rounds, accelerator cohorts, "top <field>
+   startups <city>", industry association members, government grant recipients).
+2. Pass them to `find_boards`, 15 at a time.
+3. For every name it didn't find, look up the company's own careers page with WebSearch
+   and pass those URLs to `scan_careers_pages`, 15 at a time. This is where Workday boards
+   and boards with unusual names turn up.
+4. Register every board you confirm, straight away.
+
+Aim for at least {aim_boards} new boards per market. Judge the new candidates
+`register_board` returns only while slots remain, exactly as in step A, and remember the
+age limit. Skip step C. Finish with a short summary: boards registered per market, and the
+employers whose careers page uses a system the harvester can't read, grouped by system."""
 
 
 MCF_SECTION = """**MyCareersFuture candidates.** Employers must advertise there for at least 14 days before
@@ -315,7 +344,7 @@ def system_prompt(*, today: str, resume: str, criteria: str) -> str:
         today=today, resume=resume, criteria=criteria,
         max_new=config.MAX_NEW_JOBS, max_company=config.MAX_PER_COMPANY,
         side_limits="".join(f", at most {n} in {m}" for m, n in config.SIDE_MARKETS.items()),
-        fresh_days=config.FRESH_DAYS, old_days=config.OLD_DAYS,
+        fresh_days=config.FRESH_DAYS, old_days=config.OLD_DAYS, max_age=config.MAX_POSTING_AGE_DAYS,
         cooldown_days=config.COMPANY_COOLDOWN_DAYS, large_postings=config.LARGE_EMPLOYER_POSTINGS,
         crowded_applicants=config.CROWDED_APPLICANTS, max_crowded=config.MAX_CROWDED_PER_RUN,
         market_order=market_order_text(), targets_in_order=_and(targets) if targets else "each market",
@@ -331,11 +360,16 @@ def system_prompt(*, today: str, resume: str, criteria: str) -> str:
 
 
 def discovery_kickoff_text(*, recorded: int, registered: str, registry_markets: str,
-                           board_counts: dict[str, int]) -> str:
+                           board_counts: dict[str, int], budget: float = 0.0,
+                           recent_employers: list[str] | None = None, recent_days: int = 60) -> str:
     """Discovery session start. Target markets with the fewest registered boards go first."""
     targets = [m for g in config.market_groups() for m in g]
     order = sorted(targets, key=lambda m: (board_counts.get(m, 0), targets.index(m)))
+    recent = sorted(set(recent_employers or []), key=str.lower)
     return DISCOVERY_KICKOFF.format(
         recorded=recorded, max_new=config.MAX_NEW_JOBS,
         remaining=max(0, config.MAX_NEW_JOBS - recorded), registered=registered,
-        registry_markets=registry_markets, discovery_order=_and(order) if order else "each market")
+        registry_markets=registry_markets, discovery_order=_and(order) if order else "each market",
+        budget=budget, aim_boards=3 if budget < 1.5 else 5, recent_days=recent_days,
+        recent_employers=", ".join(recent[:150]) + (f" and {len(recent) - 150} more" if len(recent) > 150 else "")
+        if recent else "none")

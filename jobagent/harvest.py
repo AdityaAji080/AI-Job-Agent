@@ -93,11 +93,20 @@ class BoardResult:
     dropped: dict = field(default_factory=dict)  # reason -> count, after reading full postings
 
 
+def too_old(age: int | None, posted_note: str = "") -> bool:
+    """Posted (or reposted) more than MAX_POSTING_AGE_DAYS ago, by the board's own date or
+    its rough age ("30+ days ago"). An undated posting is not too old here: the agent has
+    to find its date before add_jobs will record it."""
+    if age is not None:
+        return age > config.MAX_POSTING_AGE_DAYS
+    floor = filters.older_than_note(posted_note)
+    return floor is not None and floor >= config.MAX_POSTING_AGE_DAYS
+
+
 def to_candidate(p: Posting, board: Board) -> Candidate:
     text = p.description or ""
     age = filters.age_days(p.posted)
-    stale = (age is not None and age > config.STALE_DAYS
-             and not filters.mentions_future_date(text + " " + p.title))
+    stale = too_old(age, p.posted_note)
     fit, terms = filters.fit_score(p.title, text)
     return Candidate(
         id=p.id, board_key=board.key, company=p.company, title=p.title, location=p.location,
@@ -147,12 +156,11 @@ async def harvest_board(client, board: Board, known: set[str], sem: asyncio.Sema
     dropped = Counter(p.extra["drop"] for p in kept if p.extra.get("drop"))
     kept = [p for p in kept if not p.extra.get("closed") and not p.extra.get("drop")]
     candidates = [to_candidate(p, board) for p in kept]
-    # The staleness rule is mechanical (employer's own posting date past STALE_DAYS, no
-    # current or future start/intake/deadline named), so it is applied here rather than
-    # paid for in model turns: stale postings were about 40% of everything the model skipped.
+    # The age cut-off is mechanical (the board's own posting date past MAX_POSTING_AGE_DAYS),
+    # so it is applied here rather than paid for in model turns.
     stale = sum(1 for c in candidates if c.looks_stale)
     if stale:
-        dropped[f"stale: posted over {config.STALE_DAYS} days ago, no future date named"] += stale
+        dropped[f"stale: posted over {config.MAX_POSTING_AGE_DAYS} days ago"] += stale
         candidates = [c for c in candidates if not c.looks_stale]
     return BoardResult(board, ok=True, postings=len(postings),
                        candidates=candidates, dropped=dict(dropped))
