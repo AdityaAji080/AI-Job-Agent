@@ -215,6 +215,9 @@ def apply_approvals(approvals: list[dict]) -> dict:
         if p is None:
             stale.append({"id": jid, "why": "no packet"})
             continue
+        if p.get("status") == "submitted":
+            stale.append({"id": jid, "company": p.get("company", ""), "why": "already sent"})
+            continue
         if a.get("packet_hash") != _packet_hash(p):
             stale.append({"id": jid, "company": p.get("company", ""), "why": "packet changed since review"})
             continue

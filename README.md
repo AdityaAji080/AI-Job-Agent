@@ -432,8 +432,11 @@ the confirmation if you submit.
 Run it from your own computer, where the sites see your own address, as when you apply by
 hand. On Windows, `runner/setup-windows.ps1 -DataRepo you/your-data` installs it under
 `%USERPROFILE%\job-agent`; `runner/run-applications.ps1` runs it (dry run, or `-Submit`) and
-pushes the results to your data repo; `setup-windows.ps1 ... -Schedule` adds a daily
-scheduled task. Actions → *Dry-run the application runner* checks forms from GitHub without
+pushes the results to your data repo. To start it from the tracker page instead, install the
+page as an app from the Claude desktop app on that PC: its *Apply now* button runs
+`run-applications.ps1 -Submit`, taking along approvals made on the page since the last sync
+(*Test run* sends nothing). `setup-windows.ps1 ... -Schedule` adds a daily scheduled task
+instead, if you'd rather it ran by itself. Actions → *Dry-run the application runner* checks forms from GitHub without
 sending anything (results go to the data repo only).
 
 ## Measuring CV quality against cost
