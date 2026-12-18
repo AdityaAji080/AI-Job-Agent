@@ -580,6 +580,24 @@ def record(p: dict, res: RunResult) -> None:
     (packets_dir() / f"{res.id}.json").write_text(json.dumps(p, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def _browser(pw, headless: bool, profile_dir: Path | None, log=print):
+    """Playwright's own Chromium; Microsoft Edge (also Chromium) when it won't start, as on
+    some Windows PCs where the bundled browser can't open a visible window."""
+    view = {"width": 1280, "height": 900}
+    last = None
+    for channel in (None, "msedge", "chrome"):
+        opts = {"headless": headless, **({"channel": channel} if channel else {})}
+        try:
+            if profile_dir:
+                return pw.chromium.launch_persistent_context(str(profile_dir), viewport=view, **opts)
+            return pw.chromium.launch(**opts).new_context(viewport=view)
+        except Exception as e:  # noqa: BLE001
+            last = e
+            log(f"{'Bundled Chromium' if channel is None else channel} didn't start "
+                f"({str(e).splitlines()[0][:100]}); trying the next browser.")
+    raise RuntimeError(f"no browser would start: {last}")
+
+
 def run(submit: bool = False, max_jobs: int = 10, only: list[str] | None = None, headless: bool = True,
         wait_for_you: int = 0, profile_dir: Path | None = None, keep_html: bool = False, log=print) -> dict:
     """Fill (and with submit=True, send) approved packets. Returns counts by result."""
@@ -592,11 +610,7 @@ def run(submit: bool = False, max_jobs: int = 10, only: list[str] | None = None,
     shots = runs_dir() / now()[:10]
     log(f"{'Applying to' if submit else 'Dry run (nothing is sent) for'} {len(jobs)} job(s).")
     with sync_playwright() as pw:
-        if profile_dir:
-            ctx = pw.chromium.launch_persistent_context(str(profile_dir), headless=headless,
-                                                        viewport={"width": 1280, "height": 900})
-        else:
-            ctx = pw.chromium.launch(headless=headless).new_context(viewport={"width": 1280, "height": 900})
+        ctx = _browser(pw, headless, profile_dir, log)
         for p in jobs:
             page = ctx.new_page()
             res = run_one(page, p, submit, shots, wait_for_you if not headless else 0, log, keep_html)
