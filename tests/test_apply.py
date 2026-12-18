@@ -399,3 +399,28 @@ def test_bank_hash_changes_with_answers_version(monkeypatch):
     before = packet.bank_hash({"a": 1})
     monkeypatch.setattr(packet, "ANSWERS_VERSION", packet.ANSWERS_VERSION + 1)
     assert packet.bank_hash({"a": 1}) != before
+
+
+def test_self_identification_wordings_and_age_range():
+    from jobagent.apply.answers import age_option
+    from jobagent.apply.answers import answer_by_rule as answer
+    from jobagent.apply.forms import Field
+
+    bank = {"self_identification": {
+        "sexual_orientation": ["Prefer not to say", "Decline to self-identify"],
+        "race": ["Pacific Islander", "Native Hawaiian or Other Pacific Islander"],
+        "veteran": ["No", "I am not a protected veteran"],
+        "age_range": 41,
+    }}
+    ctx = {"bank": bank, "source": {}, "market": "Canada"}
+    f = Field("q1", "Sexual orientation", "select", False, ["Option A", "Option B", "Decline to self-identify"])
+    assert answer(f, ctx).value == "Decline to self-identify"
+    f = Field("q2", "Race", "select", False, ["Native Hawaiian or Other Pacific Islander", "White", "Black"])
+    assert answer(f, ctx).value == "Native Hawaiian or Other Pacific Islander"
+    f = Field("q3", "Veteran status", "select", False, ["I am not a protected veteran", "I identify as a protected veteran"])
+    assert answer(f, ctx).value == "I am not a protected veteran"
+    f = Field("q4", "What is your age range?", "select", False, ["18-24", "25-34", "35-44", "45+"])
+    assert answer(f, ctx).value == "35-44"
+    assert age_option(["Under 25", "25 to 34", "35 to 44"], 41) == "35 to 44"
+    assert age_option(["Under 30", "30+"], 41) == "30+"
+    assert age_option(["Under 30", "30+"], 22) == "Under 30"

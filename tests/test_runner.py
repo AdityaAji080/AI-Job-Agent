@@ -37,8 +37,8 @@ def test_queue_takes_only_approved_packets_on_filled_portals(home):
     ("https://github.com/x", "github.com/x", TEXT, True),
     ("Yes", "No", SELECT, False),
     (["A", "B"], ["B", "A"], MULTI, True),
-    ("Bedford, Nova Scotia, Canada", "Bedford, NS, Canada", LOCATION, True),
-    ("Bedford, Nova Scotia, Canada", "Halifax, NS", LOCATION, False),
+    ("Kingston, Ontario, Canada", "Kingston, ON, Canada", LOCATION, True),
+    ("Kingston, Ontario, Canada", "Ottawa, ON", LOCATION, False),
     ("applications/x/Jane_CV.pdf", "Jane_CV.pdf", FILE, True),
     ("applications/x/Jane_CV.pdf", "", FILE, False),
 ])
@@ -78,10 +78,10 @@ def test_best_option_picks_dropdown_entries():
     from jobagent.apply.forms import LOCATION
     from jobagent.apply.runner import best_option
 
-    places = ["Bedford, England, United Kingdom", "Bedford, Nova Scotia, Canada", "Bedford, Texas, United States"]
-    assert best_option(places, "Bedford, Nova Scotia, Canada", LOCATION) == 1
-    assert best_option(["Bedford, TX, USA", "Bedford, NS, Canada"], "Bedford, Nova Scotia, Canada", LOCATION) == 1
-    assert best_option(["Bedford, England"], "Bedford, Nova Scotia, Canada", LOCATION) is None
+    places = ["Kingston, Surrey, United Kingdom", "Kingston, Ontario, Canada", "Kingston, New York, United States"]
+    assert best_option(places, "Kingston, Ontario, Canada", LOCATION) == 1
+    assert best_option(["Kingston, NY, USA", "Kingston, ON, Canada"], "Kingston, Ontario, Canada", LOCATION) == 1
+    assert best_option(["Kingston, Jamaica"], "Kingston, Ontario, Canada", LOCATION) is None
     assert best_option(["Canada +1", "Cameroon +237"], "Canada") == 0
     assert best_option(["Male", "Female", "Decline to self identify"], "Decline To Self Identify") == 2
     assert best_option(["Yes", "No"], "Yes, I am") == 0
