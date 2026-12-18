@@ -419,8 +419,12 @@ use forms recorded from each portal.
 ## Applying: the runner (optional, runs on your own computer)
 
 `python -m jobagent.apply run` fills each **approved** packet into the real application
-form in a browser (Greenhouse, Ashby, Lever), reads every field back, and saves a
+form in a browser (Greenhouse, Ashby), reads every field back, and saves a
 screenshot and a report to `data/runs/<date>/`. Without `--submit` nothing is sent.
+Lever turns automatic submits down ("There was an error verifying your application"), so
+Lever jobs are applied to by hand, with their approved answers in the packet; a site that
+does the same is recorded as not sent and set aside for you. The runner never tries to
+get past such checks.
 
 With `--submit`, a job is sent only when every required field read back exactly as you
 approved it, the form asks nothing the packet doesn't know, and no captcha is showing; then

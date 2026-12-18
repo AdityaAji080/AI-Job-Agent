@@ -33,12 +33,17 @@ from .forms import BOOLEAN, FILE, LOCATION, LONG_TEXT, MULTI, SELECT, TEXT  # no
 from .packet import APPROVED, packets_dir
 
 SUBMITTED, FILLED, STOPPED, FAILED = "submitted", "filled", "stopped", "failed"
-PORTALS = ("greenhouse", "ashby", "lever")
+# Lever forms turn every automatic submit down ("There was an error verifying your
+# application"), so Lever jobs are applied to by hand, in your own browser.
+PORTALS = ("greenhouse", "ashby")
+REFUSED_NOTE = "the site's verification turned the automatic submit down: apply in your own browser"
 
 # What the page says once an application went through.
 CONFIRMED = re.compile(r"thank(s| you) for (your )?appl|application (has been |was )?(received|submitted)|"
                        r"we.?ve received your application|successfully submitted|application submitted|"
                        r"application (is |was )?(complete|sent)|thank(s| you) for (submitting|your submission)", re.I)
+# The site turned the automatic submit down (Ashby's verification check): nothing was sent.
+REFUSED = re.compile(r"error verifying your application|couldn.?t verify (that )?you|verification failed", re.I)
 SUCCESS_BLOCKS = "[class*='application-form-success'], [class*='success-container'], [data-testid*='success' i]"
 CAPTCHA_FRAMES = "iframe[src*='hcaptcha'], iframe[src*='recaptcha/api2/bframe'], iframe[src*='recaptcha/enterprise/bframe'], iframe[title*='challenge' i]"
 
@@ -557,6 +562,12 @@ class Page:
                 continue
         return False
 
+    def refused(self) -> bool:
+        try:
+            return bool(REFUSED.search(self.page.inner_text("body")))
+        except Exception:  # noqa: BLE001
+            return False
+
     def submit_button(self):
         page = self.page
         for sel in ("button[type=submit]", "input[type=submit]", "#btn-submit", "button:has-text('Submit application')",
@@ -723,6 +734,11 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
         if form.confirmed():
             res.status = SUBMITTED
             return res
+        if form.refused():
+            res.pressed_submit = False      # the site says it didn't take it
+            res.problems.append(REFUSED_NOTE)
+            res.status = STOPPED
+            return res
         if form.captcha_showing():
             res.problems.append("captcha after submit")
             res.status = STOPPED
@@ -766,6 +782,9 @@ def record(p: dict, res: RunResult) -> None:
             p["status"] = SUBMITTED     # marked sent meanwhile (by you, or another run): keep it
     except Exception:  # noqa: BLE001
         pass
+    if REFUSED_NOTE in res.problems and p.get("status") != SUBMITTED:
+        p["status"] = "by_hand"
+        p["problems"] = [*(p.get("problems") or []), REFUSED_NOTE]
     if res.pressed_submit and res.status != SUBMITTED and p.get("status") != SUBMITTED:
         # It may have gone through without the runner seeing it: never send it a second time.
         p["status"] = "by_hand"
