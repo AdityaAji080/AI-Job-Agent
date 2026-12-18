@@ -11,6 +11,7 @@ Its answers are checked here before they reach a packet:
 from __future__ import annotations
 
 import json
+import re
 
 import yaml
 
@@ -49,6 +50,7 @@ source's own facts and numbers only.
 - Salary expectation: when the posting states a range, give a figure inside it, near the \
 middle; otherwise a reasonable figure for this role, level and city in the local currency \
 and period the question implies. Mark it grounded_in "estimate" and say the basis in `note`.
+- A question may carry `bank_answer`: the candidate's own answer to it. Use it as the base: keep its meaning and every fact in it exactly (a "Yes" stays yes, a country stays that country, "Immediately" stays immediately), and phrase it to fit the question and the job, briefly. Add no fact it doesn't contain (no city it doesn't name, no dates, no reasons). Mark it grounded_in "bank".
 - If a question asks about something not covered (a language level, a certification, a \
 personal preference), leave the answer empty with grounded_in "none".
 
@@ -61,8 +63,10 @@ personal preference), leave the answer empty with grounded_in "none".
 </answer_bank>"""
 
 
-def _field_block(f: Field) -> dict:
+def _field_block(f: Field, base: str = "") -> dict:
     d = {"key": f.key, "question": f.label, "type": f.kind, "required": f.required}
+    if base:
+        d["bank_answer"] = base
     if f.options:
         d["options"] = f.options
     if f.description:
@@ -70,11 +74,11 @@ def _field_block(f: Field) -> dict:
     return d
 
 
-def request(source: dict, bank: dict, posting: dict, fields: list[Field]) -> dict:
+def request(source: dict, bank: dict, posting: dict, fields: list[Field], bases: dict | None = None) -> dict:
     system = SYSTEM.format(words=ANSWER_WORDS, source=llm.source_text(source),
                            bank=yaml.safe_dump(_bank_for_model(bank), sort_keys=False, allow_unicode=True))
     user = (llm._posting_block(posting) + "\n\n<questions>\n"
-            + json.dumps([_field_block(f) for f in fields], indent=1, ensure_ascii=False)
+            + json.dumps([_field_block(f, (bases or {}).get(f.key, "")) for f in fields], indent=1, ensure_ascii=False)
             + "\n</questions>\n\nAnswer every question by its key.")
     return {"model": MODEL, "max_tokens": MAX_TOKENS,
             "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
@@ -87,10 +91,27 @@ def _bank_for_model(bank: dict) -> dict:
     return {k: v for k, v in (bank or {}).items() if k != "self_identification"}
 
 
-def check(f: Field, item: dict, allowed_numbers: set[str]) -> tuple[Answer | None, str]:
+_YES_NO = re.compile(r"^\W*(yes|no)\b", re.I)
+
+
+def check(f: Field, item: dict, allowed_numbers: set[str], base: str = "") -> tuple[Answer | None, str]:
     """A model answer as an Answer, or (None, why it was refused)."""
     grounded = item.get("grounded_in") or "none"
     note = (item.get("note") or "").strip()
+    if base:
+        value = (item.get("answer") or "").strip()
+        if not value:
+            return None, "the model left the bank answer out"
+        want = _YES_NO.match(base)
+        got = _YES_NO.match(value)
+        if want and (not got or got.group(1).lower() != want.group(1).lower()):
+            return None, f"rewording changed the bank's {want.group(1)!r}"
+        extra = sorted(content.numbers(value) - allowed_numbers)
+        if extra:
+            return None, f"numbers not in the CV source or answer bank: {', '.join(extra)}"
+        if len(value.split()) > max(40, 3 * len(base.split())):
+            return None, "rewording runs much longer than the bank answer"
+        return Answer(value, WRITTEN, True, f"from your bank answer: {base}"), ""
     if grounded == "none":
         return None, note or "no grounded answer"
     if f.kind == MULTI:
@@ -123,16 +144,20 @@ def allowed_numbers(source: dict, bank: dict, posting: dict) -> set[str]:
     return content.numbers(text) | content.numbers(posting.get("company", ""))
 
 
-def answer(client, source: dict, bank: dict, posting: dict, fields: list[Field]) -> tuple[dict, list[dict]]:
-    """{key: Answer or (None, reason)} for the given fields, and the request's usage."""
+def answer(client, source: dict, bank: dict, posting: dict, fields: list[Field],
+           bases: dict | None = None) -> tuple[dict, list[dict]]:
+    """{key: (Answer or None, reason)} for the given fields, and the request's usage.
+
+    `bases` maps a field key to the bank's answer the model should reword."""
     if not fields:
         return {}, []
-    replies, usage = llm.send(client, request(source, bank, posting, fields))
+    bases = bases or {}
+    replies, usage = llm.send(client, request(source, bank, posting, fields, bases))
     data = llm.reply_json(replies[-1])
     by_key = {i.get("key"): i for i in data.get("answers") or [] if isinstance(i, dict)}
     nums = allowed_numbers(source, bank, posting)
     out = {}
     for f in fields:
         item = by_key.get(f.key)
-        out[f.key] = check(f, item, nums) if item else (None, "the model skipped it")
+        out[f.key] = check(f, item, nums, bases.get(f.key, "")) if item else (None, "the model skipped it")
     return out, usage
