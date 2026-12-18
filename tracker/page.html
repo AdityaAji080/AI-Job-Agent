@@ -355,18 +355,24 @@ $("sort").addEventListener("change", () => { try{ localStorage.setItem("jt-view"
   db.collection("packets").onSnapshot(s => { const m = {}; for(const d of s.docs){ const x = d.data(); if(x && x.id && Array.isArray(x.fields)) m[x.id] = x; } packets = m; render(); }, () => {});
   db.collection("approvals").onSnapshot(s => { const m = {}; for(const d of s.docs){ m[d.id] = d.data(); } approvals = m; render(); }, () => {});
   let wired = false;
-  db.doc("meta/sync").onSnapshot(s => { meta = s.exists ? s.data() : null; syncInfo(); if(!wired && meta && /^trig_\w+$/.test(meta.trigger_id || "")){ wired = true; wire(meta.trigger_id); } }, () => {});
+  db.doc("meta/sync").onSnapshot(s => { meta = s.exists ? s.data() : null; syncInfo(); if(syncWatch && meta && meta.at && meta.at !== syncWatch.at){ syncWatch = null; $("syncMsg").textContent = `Sync finished at ${when(meta.at)}.`; } if(!wired && meta && /^trig_\w+$/.test(meta.trigger_id || "")){ wired = true; wire(meta.trigger_id); } }, () => {});
   $("syncMsg").textContent = "To sync sooner, ask Claude to sync the job tracker.";
 })();
 
+let syncWatch = null;
 async function wire(triggerId){
   const mcp = await claude.use("mcp");
   if(mcp){
     $("syncBtn").disabled = false; $("syncMsg").textContent = "";
     $("syncBtn").addEventListener("click", async () => {
       $("syncBtn").disabled = true; $("syncMsg").textContent = "Starting a sync…";
-      try{ await mcp.callTool("Claude Code Remote","fire_trigger",{trigger_id:triggerId}); $("syncMsg").textContent = "Sync started. It takes a few minutes; this page updates by itself."; }
-      catch(e){ $("syncMsg").textContent = "Couldn't start the sync: " + (e && (e.code||e.message) || e) + ". You can ask Claude to sync the job tracker."; }
+      syncWatch = { at: meta && meta.at };
+      try{ await mcp.callTool("Claude Code Remote","fire_trigger",{trigger_id:triggerId}); if(syncWatch) $("syncMsg").textContent = "Sync started. It takes a few minutes; this page updates by itself."; }
+      catch(e){
+        // The sync often starts even when this call reports an error, so keep watching for it.
+        const why = e && (e.message || e.code) || String(e);
+        if(syncWatch) $("syncMsg").textContent = `The page couldn't confirm the sync started (${why}). It usually runs anyway: this note changes when it finishes. If nothing changes in 10 minutes, ask Claude to sync the job tracker.`;
+      }
       setTimeout(() => { $("syncBtn").disabled = false; }, 60000);
     });
   } else {
