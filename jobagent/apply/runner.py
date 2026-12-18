@@ -132,103 +132,135 @@ def same(wanted, got, kind: str) -> bool:
 # ---------------------------------------------------------------- the browser
 
 class Page:
-    """Filling and reading one form, by the portal's own field keys first, then by label."""
+    """Filling and reading one form. Each field is found by its container on the page
+    (the block holding its label and controls), from the portal's own field key, then
+    from its label; filling and reading then work on whatever control the block holds."""
 
     def __init__(self, page, portal: str):
         self.page = page
         self.portal = portal
 
-    def find(self, f: dict):
+    # ------------------------------------------------------------ finding
+
+    def _by_id(self, key: str):
+        loc = self.page.locator(f"[id={_css_str(key)}]")
+        return loc if loc.count() else None
+
+    def container(self, f: dict):
         key, label = f["key"], f.get("label", "")
         page = self.page
-        candidates = []
+        if self.portal == "ashby":
+            c = page.locator(f"[data-field-path={_css_str(key)}]")
+            if c.count():
+                return c.first
+        if self.portal == "greenhouse":
+            for group in (f"[aria-labelledby={_css_str('upload-label-' + key)}]", f"[aria-labelledby={_css_str(key + '-label')}]"):
+                c = page.locator(group)
+                if c.count():
+                    return c.first.locator("xpath=ancestor-or-self::div[contains(@class,'field-wrapper')][1]").first \
+                        if c.first.locator("xpath=ancestor::div[contains(@class,'field-wrapper')]").count() else c.first
+            ids = [key] + (["candidate-location"] if key == "location" else [])
+            for i in ids:
+                el = self._by_id(i)
+                if el is not None:
+                    wrap = el.first.locator("xpath=ancestor::div[contains(@class,'field-wrapper')][1]")
+                    return wrap.first if wrap.count() else el.first.locator("xpath=..")
         if self.portal == "lever":
-            candidates += [f"[name='{key}']", f"[name='{key}[]']"]
-        candidates += [f"[id='{key}']", f"[name='{key}']"]
-        for sel in candidates:
-            loc = page.locator(sel)
-            if loc.count():
-                return loc
+            for sel in (f"[name={_css_str(key)}]", f"[name={_css_str(key + '[]')}]"):
+                el = page.locator(sel)
+                if el.count():
+                    wrap = el.first.locator("xpath=ancestor::li[contains(@class,'application-question')][1]"
+                                            " | ancestor::div[contains(@class,'application-question')][1]")
+                    return wrap.first if wrap.count() else el.first.locator("xpath=ancestor::*[self::li or self::fieldset][1]")
+        # By label: its `for` names the control; else the block around the label.
         if label:
-            loc = page.get_by_label(label, exact=True)
-            if loc.count():
-                return loc
+            lab = page.locator("label, legend, [id$='-label']").filter(
+                has_text=re.compile(r"^\s*" + re.escape(label) + r"\s*\*?\s*$", re.I))
+            if lab.count():
+                target = lab.first.get_attribute("for")
+                if target and self._by_id(target) is not None:
+                    el = self._by_id(target)
+                    wrap = el.first.locator("xpath=ancestor::div[contains(@class,'field-wrapper') or contains(@class,'field')][1]")
+                    return wrap.first if wrap.count() else el.first.locator("xpath=..")
+                return lab.first.locator("xpath=ancestor::*[self::fieldset or self::li or contains(@class,'field')][1]").first
+        el = self._by_id(key)
+        if el is not None:
+            return el.first.locator("xpath=..")
         return None
 
-    # The container of a field: where its options (radios, checkboxes, buttons) live.
-    def container(self, f: dict, loc):
-        page = self.page
-        if loc is not None:
-            for xp in ("xpath=ancestor::fieldset[1]", "xpath=ancestor::*[contains(@class,'field')][1]",
-                       "xpath=ancestor::div[2]"):
-                c = loc.first.locator(xp)
-                if c.count():
-                    return c.first
-        label = f.get("label", "")
-        if label:
-            node = page.get_by_text(label, exact=True)
-            if node.count():
-                return node.first.locator("xpath=ancestor::*[self::fieldset or contains(@class,'field')][1]")
-        return None
+    # ------------------------------------------------------------ filling
 
     def fill(self, f: dict, value) -> str:
         """Fill one field; returns a note when something was off ("" if fine)."""
         kind = f.get("kind", TEXT)
-        loc = self.find(f)
+        c = self.container(f)
+        if c is None:
+            return "field not found on the page"
+        values = [str(v) for v in value] if isinstance(value, list) else [str(value)]
         if kind == FILE:
-            target = loc if loc is not None and loc.first.get_attribute("type") == "file" else None
-            if target is None:
-                c = self.container(f, loc)
-                target = c.locator("input[type=file]") if c is not None else None
-            if target is None or not target.count():
+            inp = c.locator("input[type=file]")
+            if not inp.count():
                 return "no upload field found"
-            path = file_path(str(value))
+            path = file_path(values[0])
             if not path.exists():
                 return f"file missing: {path.name}"
-            target.first.set_input_files(str(path))
+            inp.first.set_input_files(str(path))
+            self.page.wait_for_timeout(1500)
             return ""
-        if loc is None and kind not in (BOOLEAN, MULTI, SELECT):
-            return "field not found on the page"
-        el = loc.first if loc is not None else None
-        tag = el.evaluate("e => e.tagName.toLowerCase()") if el is not None else ""
-        typ = (el.get_attribute("type") or "").lower() if el is not None else ""
-        role = (el.get_attribute("role") or "").lower() if el is not None else ""
-        values = value if isinstance(value, list) else [value]
-        if tag == "select":
+        sel = c.locator("select")
+        if sel.count():
             if kind == MULTI:
-                el.select_option(label=[str(v) for v in values])
+                sel.first.select_option(label=values)
             else:
-                el.select_option(label=str(values[0]))
+                sel.first.select_option(label=values[0])
             return ""
-        if typ in ("radio", "checkbox") or el is None or (kind in (BOOLEAN, SELECT, MULTI) and tag not in ("input", "textarea")):
-            return self._choose(f, loc, [str(v) for v in values])
-        if role == "combobox" or (kind in (SELECT, MULTI, LOCATION) and tag == "input"):
-            return self._combobox(el, [str(v) for v in values], kind)
-        el.fill(str(value))
+        combo = c.locator("input[role=combobox], input.select__input, input[aria-autocomplete=list]")
+        if combo.count():
+            return self._combobox(combo.first, values, kind)
+        pressed = c.locator("button[aria-pressed], button[data-option]")
+        if pressed.count() and kind in (BOOLEAN, SELECT, MULTI):
+            return self._click_options(c, values)
+        choices = c.locator("input[type=radio], input[type=checkbox]")
+        if choices.count():
+            return self._check_options(c, choices, values)
+        box = c.locator("textarea, input:not([type=hidden]):not([type=file]):not([type=radio]):not([type=checkbox])")
+        if not box.count():
+            return "no input in the field"
+        el = box.first
+        if "date" in (el.get_attribute("class") or "") and not re.match(r"\d", values[0]):
+            return "date field: the answer isn't a date"
+        el.fill(values[0])
+        if kind == LOCATION:
+            self.page.keyboard.press("Escape")
         return ""
 
-    def _choose(self, f: dict, loc, values: list[str]) -> str:
-        if loc is not None and (loc.first.get_attribute("type") or "").lower() in ("radio", "checkbox"):
-            # Radios and checkboxes named after the field, with the option as their value (Lever).
-            by_value = [loc.locator(f"xpath=self::*[@value={_xpath_str(v)}]") for v in values]
-            if all(b.count() for b in by_value):
-                for b in by_value:
-                    b.first.check(force=True)
-                return ""
-        c = self.container(f, loc)
-        if c is None:
-            return "options not found on the page"
+    def _click_options(self, c, values: list[str]) -> str:
         for v in values:
-            done = False
-            for getter in (lambda: c.get_by_label(v, exact=True), lambda: c.get_by_role("button", name=v, exact=True),
-                           lambda: c.get_by_text(v, exact=True)):
-                opt = getter()
-                if opt.count():
-                    opt.first.click()
-                    done = True
-                    break
-            if not done:
+            b = c.get_by_role("button", name=v, exact=True)
+            if not b.count():
                 return f"option {v!r} not found"
+            if b.first.get_attribute("aria-pressed") != "true":
+                b.first.click()
+        return ""
+
+    def _check_options(self, c, choices, values: list[str]) -> str:
+        for v in values:
+            hit = None
+            lab = c.get_by_label(v, exact=True)
+            if lab.count():
+                hit = lab.first
+            else:
+                by_value = c.locator(f"input[value={_css_str(v)}]")
+                if by_value.count():
+                    hit = by_value.first
+                else:
+                    text = c.locator("label").filter(has_text=re.compile(r"^\s*" + re.escape(v) + r"\s*$"))
+                    if text.count():
+                        text.first.click()
+                        continue
+            if hit is None:
+                return f"option {v!r} not found"
+            hit.check(force=True)
         return ""
 
     def _combobox(self, el, values: list[str], kind: str) -> str:
@@ -236,71 +268,75 @@ class Page:
         for v in values:
             el.click()
             el.fill("")
-            typed = v if kind != LOCATION else v.split(",")[0]
-            el.type(typed, delay=30)
-            option = page.get_by_role("option", name=v, exact=True)
-            deadline = time.time() + (8 if kind == LOCATION else 4)
-            while not option.count() and time.time() < deadline:
-                page.wait_for_timeout(250)
-                if kind == LOCATION:
-                    option = page.get_by_role("option").filter(has_text=re.compile(re.escape(v.split(",")[0]), re.I))
-            if not option.count():
+            typed = v.split(",")[0] if kind == LOCATION else v
+            el.type(typed, delay=40)
+            want = re.compile(r"^\s*" + re.escape(v) + r"\s*$", re.I)
+            loose = re.compile(re.escape(typed), re.I)
+            deadline = time.time() + (10 if kind == LOCATION else 5)
+            pick = None
+            while time.time() < deadline:
+                page.wait_for_timeout(300)
+                opts = page.locator("[role=option], [class*='select__option']")
+                exact = opts.filter(has_text=want)
+                if exact.count():
+                    pick = exact.first
+                    break
+                if kind == LOCATION and opts.filter(has_text=loose).count():
+                    pick = opts.filter(has_text=loose).first
+                    break
+            if pick is None:
                 page.keyboard.press("Escape")
                 if kind == LOCATION:
                     el.fill(v)      # no suggestion came up: leave the place as typed
                     continue
                 return f"no option {v!r} in the list"
-            option.first.click()
+            pick.click()
+            page.wait_for_timeout(300)
         return ""
+
+    # ------------------------------------------------------------ reading back
 
     def read(self, f: dict):
         kind = f.get("kind", TEXT)
-        loc = self.find(f)
-        if kind == FILE:
-            if loc is not None and loc.first.get_attribute("type") == "file":
-                names = loc.first.evaluate("e => Array.from(e.files || []).map(x => x.name).join(', ')")
-                if names:
-                    return names
-            c = self.container(f, loc)
-            if c is None:
-                return ""
-            inp = c.locator("input[type=file]")
-            names = inp.first.evaluate("e => Array.from(e.files || []).map(x => x.name).join(', ')") if inp.count() else ""
-            return names or c.inner_text()
-        if loc is None:
-            c = self.container(f, None)
-            return self._checked(c) if c is not None else ""
-        el = loc.first
-        tag = el.evaluate("e => e.tagName.toLowerCase()")
-        typ = (el.get_attribute("type") or "").lower()
-        if tag == "select":
-            got = el.evaluate("e => Array.from(e.selectedOptions).map(o => o.textContent.trim())")
-            return got if kind == MULTI else (got[0] if got else "")
-        if typ in ("radio", "checkbox"):
-            got = [x for x in loc.evaluate_all("els => els.filter(e => e.checked).map(e => e.value)")]
-            if got:
-                return got if kind == MULTI else got[0]
-        if typ in ("radio", "checkbox") or tag not in ("input", "textarea"):
-            return self._checked(self.container(f, loc))
-        if (el.get_attribute("role") or "") == "combobox" or kind in (SELECT, MULTI, LOCATION):
-            c = self.container(f, loc)
-            text = c.inner_text() if c is not None else el.input_value()
-            return text
-        return el.input_value()
-
-    def _checked(self, c) -> str | list[str]:
+        c = self.container(f)
         if c is None:
             return ""
-        got = c.evaluate("""c => {
-          const out = [];
-          c.querySelectorAll('input[type=radio]:checked, input[type=checkbox]:checked').forEach(i => {
-            const l = (i.labels && i.labels[0]) ? i.labels[0].textContent : (i.getAttribute('aria-label') || i.value);
-            out.push((l || '').trim());
-          });
-          c.querySelectorAll('[aria-pressed=true], [aria-checked=true], [data-selected=true]').forEach(b => out.push(b.textContent.trim()));
-          return out;
-        }""")
-        return got if len(got) != 1 else got[0]
+        return c.evaluate("""(c, kind) => {
+          const txt = e => (e.textContent || '').replace(/\\s+/g, ' ').trim();
+          if (kind === 'file') {
+            const i = c.querySelector('input[type=file]');
+            const names = i && i.files ? Array.from(i.files).map(x => x.name).join(', ') : '';
+            return names || txt(c);
+          }
+          const sel = c.querySelector('select');
+          if (sel) {
+            const got = Array.from(sel.selectedOptions).map(o => txt(o));
+            return kind === 'multi_select' ? got : (got[0] || '');
+          }
+          const chips = c.querySelectorAll("[class*='single-value'], [class*='multi-value__label']");
+          if (chips.length) {
+            const got = Array.from(chips).map(txt);
+            return kind === 'multi_select' ? got : got[0];
+          }
+          const pressed = c.querySelectorAll("button[aria-pressed=true]");
+          if (pressed.length) {
+            const got = Array.from(pressed).map(txt);
+            return kind === 'multi_select' ? got : got[0];
+          }
+          const checked = c.querySelectorAll('input[type=radio]:checked, input[type=checkbox]:checked');
+          if (checked.length) {
+            const got = Array.from(checked).map(i => {
+              const l = (i.labels && i.labels[0]) || i.closest('label');
+              const t = l ? txt(l) : '';
+              return t || (i.value !== 'on' ? i.value : '');
+            });
+            return kind === 'multi_select' ? got : got[0];
+          }
+          const box = c.querySelector('textarea, input:not([type=hidden]):not([type=file]):not([type=radio]):not([type=checkbox])');
+          return box ? box.value : '';
+        }""", kind)
+
+    # ------------------------------------------------------------ the page
 
     def captcha_showing(self) -> bool:
         for fr in self.page.locator(CAPTCHA_FRAMES).all():
@@ -329,12 +365,8 @@ class Page:
         return None
 
 
-def _xpath_str(s: str) -> str:
-    if "'" not in s:
-        return f"'{s}'"
-    if '"' not in s:
-        return f'"{s}"'
-    return "concat(" + ", \"'\", ".join(f"'{part}'" for part in s.split("'")) + ")"
+def _css_str(s: str) -> str:
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def _labels_on_page(page) -> list[str]:
@@ -361,22 +393,48 @@ def unknown_required(page, fields: list[dict]) -> list[str]:
 
 # ---------------------------------------------------------------- one job
 
+FORM_READY = "form, input[type=file], [data-field-path], .application-form"
+
+
+def _open(page, p: dict) -> bool:
+    """Load the apply page and wait for its form. A Greenhouse job shown inside a
+    company's own careers page is opened from Greenhouse's own job page instead."""
+    url = p["apply_url"]
+    for attempt in range(2):
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        except Exception:  # noqa: BLE001
+            continue
+        try:
+            page.wait_for_load_state("networkidle", timeout=10000)
+        except Exception:  # noqa: BLE001  (pages that never go quiet)
+            pass
+        if p.get("portal") == "greenhouse" and "greenhouse.io" not in page.url:
+            m = re.search(r"greenhouse\.io/([^/]+)/jobs/(\d+)", url)
+            if m:
+                url = f"https://job-boards.greenhouse.io/embed/job_app?for={m.group(1)}&token={m.group(2)}"
+                continue
+        if p.get("portal") == "ashby" and not page.locator("[data-field-path]").count():
+            tab = page.get_by_role("tab", name=re.compile("application", re.I))
+            if tab.count():
+                tab.first.click()
+        try:
+            page.locator(FORM_READY).first.wait_for(timeout=15000)
+            page.wait_for_timeout(1000)
+            return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
+
+
 def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int = 0, log=print,
             keep_html: bool = False) -> RunResult:
     res = RunResult(id=p["id"], company=p.get("company", ""), role=p.get("role", ""), status=FAILED,
                     at=now(), submit=submit, url=p.get("apply_url", ""))
     page = browser_page
-    try:
-        page.goto(p["apply_url"], wait_until="domcontentloaded", timeout=45000)
-        page.wait_for_load_state("networkidle", timeout=20000)
-    except Exception as e:  # noqa: BLE001
-        res.problems.append(f"page didn't load: {type(e).__name__}")
+    if not _open(page, p):
+        res.problems.append("the form didn't load")
         return res
-    if p.get("portal") == "ashby" and not page.locator("input, textarea").count():
-        tab = page.get_by_role("tab", name=re.compile("application", re.I))
-        if tab.count():
-            tab.first.click()
-            page.wait_for_timeout(1500)
     form = Page(page, p.get("portal", ""))
     fields = [f for f in p.get("fields") or [] if wanted_value(f) is not None]
     for f in fields:
@@ -384,7 +442,7 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
         try:
             note = form.fill(f, value)
         except Exception as e:  # noqa: BLE001
-            note = f"couldn't fill: {type(e).__name__}"
+            note = f"couldn't fill: {type(e).__name__}: {str(e).splitlines()[0][:120]}"
         res.fields.append(FieldResult(f["key"], f.get("label", ""), value, note=note))
     page.wait_for_timeout(800)
     for f, r in zip(fields, res.fields):
@@ -393,7 +451,9 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
         except Exception as e:  # noqa: BLE001
             r.got, r.note = "", r.note or f"couldn't read back: {type(e).__name__}"
         r.ok = not r.note and same(r.wanted, r.got, f.get("kind", TEXT))
-    bad = [r for r in res.fields if not r.ok]
+        if not r.ok and not f.get("required"):
+            r.note = (r.note + "; " if r.note else "") + "optional: left as the page has it"
+    bad = [r for f, r in zip(fields, res.fields) if not r.ok and f.get("required")]
     if bad:
         res.problems.append(f"{len(bad)} field(s) didn't read back as approved: "
                             + "; ".join(r.label[:60] for r in bad[:6]))
