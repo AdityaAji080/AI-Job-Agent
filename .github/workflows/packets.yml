@@ -22,6 +22,9 @@ concurrency:
 jobs:
   packets:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: write        # to ask the tailor workflow for cover letters the forms require
     timeout-minutes: 30
     env:
       JOBAGENT_HOME: private
@@ -55,4 +58,14 @@ jobs:
             git commit -m "Application packets $(date -u +%Y-%m-%d)"
             git pull --rebase
             git push
+          fi
+
+      - name: Ask for cover letters the forms require
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          urls=$(python -m jobagent.apply letters-wanted)
+          if [ -n "$urls" ]; then
+            echo "Writing cover letters for: $urls"
+            gh workflow run tailor.yml --ref "${{ github.ref_name }}" -f urls="$urls" -f letter=true
           fi
