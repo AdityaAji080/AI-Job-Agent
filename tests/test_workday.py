@@ -96,11 +96,14 @@ def test_unread_workday_packet_and_rebuild(home):
     assert packet._stale(path, "")                              # questions read: rebuild
 
 
-def test_old_by_hand_workday_packet_is_rebuilt(home):
+def test_old_by_hand_workday_packet_is_rebuilt_and_read(home):
     job = {"url": URL, "company": "Acme", "role": "ML"}
     p = packet.build(job, None, {}, ["portal not covered: apply by hand"])
     packet.save(p)
     assert packet._stale(packet.packets_dir() / f"{p['id']}.json", "")
+    got = runner.read_queue()
+    assert [q["id"] for q in got] == [p["id"]] and got[0]["portal"] == "workday"
+    assert got[0]["problems"] == [workday.NOT_READ]
 
 
 # ---------------------------------------------------------------- in a browser
