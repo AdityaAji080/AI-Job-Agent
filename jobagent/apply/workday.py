@@ -208,21 +208,69 @@ def page_value(label: str, value, labels_on_page: list[str]):
     return value
 
 
+CLEAR_NOTE = "left empty: Workday filled it from your CV, and your profile has none"
+
+_PREVIOUS = re.compile(r"(have|did) you (ever )?(previously )?work(ed)? (for|at)|previous(ly)? work|worked .{0,60}before|"
+                       r"current or former (employee|worker)|previous(ly)? employed", re.I)
+
+
+def _company_words(name: str) -> set[str]:
+    legal = {"inc", "ltd", "limited", "llc", "plc", "pte", "corp", "corporation", "co", "group", "financial", "the"}
+    return {w for w in re.findall(r"[a-z0-9]+", name.lower()) if w not in legal}
+
+
 def workday_answer(f: Field, ctx: dict):
     """Answers for questions every Workday form asks in its own words (None: not one of them)."""
-    from .answers import BANK, Answer, _bank, _by_market
+    from .answers import BANK, CV, SKIP, Answer, _bank, _by_market
+    from .runner import best_option
 
     label = f.label
+
+    def option(*patterns):
+        for rx in patterns:
+            hit = [o for o in f.options if re.search(rx, o, re.I)]
+            if hit:
+                return hit[0]
+        return None
+
     if re.search(r"phone device type", label, re.I):
-        return Answer("Mobile", BANK, note="Workday's phone type")
+        v = option(r"mobile|cell", r"personal.*primary", r"personal", r"home") if f.options else "Mobile"
+        return Answer(v, BANK, note="Workday's phone type") if v else None
     if re.search(r"country phone code", label, re.I):
         phones = _bank(ctx["bank"], "phone") or {}
         number = phones.get(ctx.get("market")) or phones.get("default") or ""
         country = COUNTRY_BY_CODE.get(phone_parts(number)[0])
         return Answer(country, BANK) if country else None
+    if re.search(r"\bextension\b|^ext\.?$", label, re.I):
+        return Answer("", SKIP, note="no extension")
+    if re.search(r"middle name", label, re.I):
+        middle = _bank(ctx["bank"], "name", "middle")
+        return Answer(middle, BANK) if middle else Answer("", BANK, note=CLEAR_NOTE)
+    if re.search(r"^local (given|family|first|last)", label, re.I):
+        return Answer("", SKIP)
     if re.fullmatch(r"\s*country(\s*/\s*territory)?\s*", label, re.I) and f.description.lower().startswith("my information"):
         country = _by_market(_bank(ctx["bank"], "location", "country"), ctx.get("market", ""))
         return Answer(country, BANK) if country else None
+    if re.search(r"how did you (hear|find)", label, re.I) and f.options:
+        # Workday lists sources as "Category: Item" ("Career Site: BMO Careers (Canada)")
+        heard = str(_bank(ctx["bank"], "how_heard") or "")
+        i = best_option(f.options, heard, SELECT) if heard else None
+        if i is not None:
+            return Answer(f.options[i], BANK)
+        if re.search(r"career|company|website", heard, re.I):
+            market = ctx.get("market", "")
+            v = (option(rf"career site.*{re.escape(market)}") if market else None) or \
+                option(r"^career site", r"career|company (web)?site|corporate")
+            return Answer(v, BANK, note=f"your answer bank: {heard}") if v else None
+        return None
+    if _PREVIOUS.search(label):
+        mine = _company_words(ctx.get("company", ""))
+        orgs = [_company_words(e.get("org") or e.get("employer") or "") for e in (ctx.get("source") or {}).get("experience") or []]
+        past = bool(mine) and any(o and (o <= mine or mine <= o) for o in orgs)
+        v = "Yes" if past else "No"
+        if f.options:
+            v = option(rf"^{v}\b") or (option(r"\bnever\b|\bnot\b|\bno\b") if not past else None)
+        return Answer(v, CV, review=True, note="from the employers in your CV") if v else None
     return None
 
 
@@ -273,9 +321,8 @@ READ_JS = r"""
       value = txt(listbox); if (/^select one$/i.test(value)) value = '';
     } else if (prompt) {
       control = 'prompt'; kind = 'text';   // a search box: the answer is typed, then its option picked
-      const chosen = Array.from(b.querySelectorAll('[data-automation-id=selectedItem], [data-automation-id=selectedItemList] li')).map(txt).filter(Boolean);
+      const chosen = Array.from(new Set(Array.from(b.querySelectorAll('[data-automation-id=selectedItem], [data-automation-id=selectedItemList] li')).map(txt).filter(Boolean)));
       value = chosen.length > 1 ? chosen : (chosen[0] || '');
-      if (chosen.length > 1) kind = 'multi_select';
     } else if (radios.length) {
       control = 'radio'; kind = 'select';
       options = radios.map(optLabel);
@@ -299,7 +346,10 @@ READ_JS = r"""
       if (!i) continue;
       value = i.value;
     }
-    let key = step + '|' + label;
+    // keyed by Workday's own field id where it has one: labels change with the country
+    // ("Given Name(s)" for India, "First Name" for Canada)
+    const aid = (b.getAttribute('data-automation-id') || '').replace(/^formField-/, '');
+    let key = step + '|' + (aid || label);
     seen[key] = (seen[key] || 0) + 1;
     if (seen[key] > 1) key += '#' + seen[key];
     b.setAttribute('data-ja-key', key);
@@ -462,11 +512,20 @@ class Workday:
         loc = self.page.locator("[data-automation-id=promptOption], [role=listbox] [role=option], [role=option]")
         return loc.locator("visible=true")
 
+    def close_popups(self) -> None:
+        """Close whatever list is open, so the next one's options aren't mixed with its own."""
+        for _ in range(3):
+            if not self.options().count():
+                return
+            self.page.keyboard.press("Escape")
+            self.page.wait_for_timeout(300)
+
     def list_options(self, f: dict) -> list[str]:
         """The choices of a dropdown, read by opening it (and closing it again)."""
         if f["control"] != "listbox":
             return f.get("options") or []
         btn = self.block(f["key"]).locator("button[aria-haspopup=listbox]").first
+        self.close_popups()
         try:
             btn.click()
             self.page.wait_for_timeout(700)
@@ -474,7 +533,7 @@ class Workday:
         finally:
             self.page.keyboard.press("Escape")
             self.page.wait_for_timeout(200)
-        return [t for t in texts if not re.fullmatch(r"select one", t, re.I)]
+        return list(dict.fromkeys(t for t in texts if not re.fullmatch(r"select one", t, re.I)))
 
     def fill(self, f: dict, value) -> str:
         """Put one answer in; returns a note when something was off ("" if fine)."""
@@ -495,6 +554,9 @@ class Workday:
             return ""
         if c == "listbox":
             btn = b.locator("button[aria-haspopup=listbox]").first
+            if f.get("value") and best_option([str(f["value"])], values[0], f["kind"]) == 0:
+                return ""       # already showing the answer
+            self.close_popups()
             btn.click()
             self.page.wait_for_timeout(700)
             opts = self.options()
@@ -507,11 +569,26 @@ class Workday:
             self.page.wait_for_timeout(500)
             return ""
         if c == "prompt":
+            current = f.get("value")
+            current = current if isinstance(current, list) else [current] if current else []
+            if current and all(any(best_option([str(x)], v, SELECT) == 0 for x in current) for v in values):
+                return ""       # already showing the answer (Country Phone Code follows Country)
+            self.close_popups()
             box = b.locator("input").first
             for v in values:
-                box.click()
-                box.fill("")
-                box.type(v, delay=30)
+                try:
+                    box.click(timeout=3000)
+                except Exception:  # noqa: BLE001  (the box sits under the chosen item)
+                    b.locator("[data-automation-id=multiselectInputContainer]").first.click()
+                for _x in current:      # take out a wrong choice first
+                    gone = b.locator("[data-automation-id=DELETE_charm]")
+                    if gone.count():
+                        gone.first.click()
+                        self.page.wait_for_timeout(300)
+                current = []
+                self.page.keyboard.press("Control+A")
+                self.page.keyboard.press("Backspace")
+                self.page.keyboard.type(v, delay=30)
                 self.page.keyboard.press("Enter")
                 picked = False
                 deadline = time.time() + 5
@@ -708,6 +785,8 @@ def _rule_answers(fields: list[dict], p: dict) -> dict[str, object]:
             a = None
         if isinstance(a, Answer) and a.value not in (None, "", []):
             out[f["key"]] = a.value
+        elif isinstance(a, Answer) and a.note == CLEAR_NOTE and f.get("value"):
+            out[f["key"]] = ""
     return out
 
 
@@ -748,6 +827,7 @@ def run_job(page, p: dict, submit: bool, mode: str, shots: Path, log=print, keep
 
     packet_fields = {f["key"]: f for f in p.get("fields") or []}
     answers = {k: runner.wanted_value(f) for k, f in packet_fields.items() if runner.wanted_value(f) is not None}
+    answers.update({k: "" for k, f in packet_fields.items() if (f.get("answer") or {}).get("note") == CLEAR_NOTE})
     if mode == "read":
         answers = {}            # filled per page from the bank, below
     seen: list[dict] = []
