@@ -68,6 +68,7 @@ button,input,select{font:inherit;color:inherit}
   </section>
   <section class="box" id="runBox">
     <div><b>Send applications</b></div>
+    <div id="runCount" style="margin-top:4px"></div>
     <div id="runInfo" style="margin-top:4px">Checking whether this window can run the applier…</div>
     <div class="sync" id="runBtns"></div>
     <pre id="runLog" hidden></pre>
@@ -161,7 +162,14 @@ const gh = (kind, p) => p && REPO ? `https://github.com/${REPO}/${kind}/main/dat
 const dir = p => p && p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
 function state(j){ if(j.archived) return { eff: "yes", pending: false }; const m = marks[j.id]; const want = m ? (m.applied||"") : j.applied; return { eff: want==="yes"?"yes":want==="no"?"no":"", pending: !!m && (m.applied||"") !== j.applied }; }
 
+function readyCount(){
+  const ready = Object.values(packets).filter(p => p.status === "approved").length
+    + Object.values(approvals).filter(a => a && a.decision === "approve" && packets[a.id] && packets[a.id].status !== "approved").length;
+  const hand = Object.values(packets).filter(p => p.status === "by_hand").length;
+  $("runCount").innerHTML = `<b>${ready}</b> ready to send` + (hand ? ` · ${hand} to apply by hand (sites the applier can't fill yet)` : "");
+}
 function render(){
+  readyCount();
   const mk = $("mkt").value, q = $("q").value.trim().toLowerCase(), so = $("sort").value;
   const c = {todo:0,yes:0,no:0}; let pend = 0;
   for(const j of jobs){ const s = state(j); c[s.eff||"todo"]++; if(s.pending) pend++; }
@@ -397,9 +405,7 @@ async function wire(triggerId){
     catch(e){ say("This app can't run programs here: " + (e && e.message || e)); return; }
     const script = root + "\\code\\runner\\run-applications.ps1";
     if(!(await desktop.fs.exists(script).catch(() => false))){ say("The applier isn't set up on this PC yet (runner\\setup-windows.ps1 sets it up)."); return; }
-    const nApproved = Object.values(packets).filter(p => p.status === "approved").length
-      + Object.values(approvals).filter(a => a && a.decision === "approve" && packets[a.id] && packets[a.id].status !== "approved").length;
-    say(`${nApproved} approved, ready to send (up to 15 a run). Keep this window open while it runs.`);
+    say("Sends up to 15 a run. Keep this window open while it runs.");
     const go = button("Apply now", true, () => run(true));
     const test = button("Test run (sends nothing)", false, () => run(false));
     const stop = button("Stop", false, () => { if(proc) proc.kill().catch(() => {}); });
