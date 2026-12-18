@@ -513,7 +513,11 @@ class Page:
     # ------------------------------------------------------------ the page
 
     def captcha_showing(self) -> bool:
-        for fr in self.page.locator(CAPTCHA_FRAMES).all():
+        try:
+            frames = self.page.locator(CAPTCHA_FRAMES).all()
+        except Exception:  # noqa: BLE001  (the page is navigating after Submit)
+            return False
+        for fr in frames:
             try:
                 if fr.is_visible():
                     box = fr.bounding_box()
@@ -676,7 +680,12 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
         res.problems.append("no submit button found")
         res.status = STOPPED
         return res
-    button.click()
+    try:
+        button.click(timeout=10000)
+    except Exception as e:  # noqa: BLE001  (something covers the button)
+        res.problems.append(f"couldn't press Submit ({type(e).__name__})")
+        res.status = STOPPED
+        return _hand_over(page, form, res, wait_for_you, log)
     deadline = time.time() + 40
     while time.time() < deadline:
         page.wait_for_timeout(1000)
@@ -760,14 +769,33 @@ def run(submit: bool = False, max_jobs: int = 10, only: list[str] | None = None,
     with sync_playwright() as pw:
         ctx = _browser(pw, headless, profile_dir, log)
         for p in jobs:
-            page = ctx.new_page()
-            res = run_one(page, p, submit, shots, wait_for_you if not headless else 0, log, keep_html)
+            try:
+                page = ctx.new_page()
+            except Exception:  # noqa: BLE001  (the browser window was closed: open it again)
+                ctx = _browser(pw, headless, profile_dir, log)
+                page = ctx.new_page()
+            try:
+                res = run_one(page, p, submit, shots, wait_for_you if not headless else 0, log, keep_html)
+            except Exception as e:  # noqa: BLE001  one job's error must not end the run
+                res = RunResult(id=p["id"], company=p.get("company", ""), role=p.get("role", ""), status=FAILED,
+                                at=now(), submit=submit, url=p.get("apply_url", ""))
+                msg = (str(e).strip().splitlines() or [""])[0][:160]
+                res.problems.append(f"runner error: {type(e).__name__}: {msg}")
+                shot = shots / f"{p['id']}.png"
+                if shot.exists():
+                    res.screenshot = str(shot.relative_to(config.DATA_DIR)).replace("\\", "/")
             record(p, res)
             counts[res.status] += 1
             log(f"  {res.company}: {res.status}" + (f" ({'; '.join(res.problems)[:160]})" if res.problems else ""))
             if res.status != STOPPED or headless:
-                page.close()
+                try:
+                    page.close()
+                except Exception:  # noqa: BLE001
+                    pass
             time.sleep(2)
-        ctx.close()
+        try:
+            ctx.close()
+        except Exception:  # noqa: BLE001
+            pass
     log(", ".join(f"{v} {k}" for k, v in counts.items() if v) or "no results")
     return counts
