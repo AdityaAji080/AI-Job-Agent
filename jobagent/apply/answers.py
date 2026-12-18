@@ -14,18 +14,24 @@ Every answer says where it came from:
   written   drafted for this job by the model (see draft.py), always shown for review
   estimate  a salary figure judged for this job (see draft.py), always shown for review
   skip      an optional question left blank on purpose
+  you       your own answer, given on the tracker page for an earlier job with the same
+            question (data/learned_answers.json); always shown for review
 """
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import yaml
 
+from ..tracker import (
+    question_key,  # shared with the page's sync, which has only the stdlib
+)
 from .forms import BOOLEAN, FILE, LOCATION, LONG_TEXT, MULTI, SELECT, TEXT, Field
 
-BANK, CV, FILE_SRC, WRITTEN, ESTIMATE, SKIP = "bank", "cv", "file", "written", "estimate", "skip"
+BANK, CV, FILE_SRC, WRITTEN, ESTIMATE, SKIP, YOU = "bank", "cv", "file", "written", "estimate", "skip", "you"
 
 
 @dataclass
@@ -49,10 +55,17 @@ class Missing:
 MISSING = Missing()
 
 
-def load_bank(path: Path) -> dict:
-    if not path.exists():
-        return {}
-    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+def load_bank(path: Path, learned: Path | None = None) -> dict:
+    """The answer bank, with your answers from the tracker page under "learned"."""
+    bank = yaml.safe_load(path.read_text(encoding="utf-8")) or {} if path.exists() else {}
+    if learned is not None and learned.exists():
+        try:
+            bank["learned"] = json.loads(learned.read_text(encoding="utf-8"))
+        except ValueError:
+            pass
+    return bank
+
+
 
 
 # ---------------------------------------------------------------- choosing options
@@ -350,10 +363,31 @@ def answer_by_rule(f: Field, ctx: dict) -> Answer | Missing | None:
         return _as_base(lambda f, ctx: _fit(f, _loc(ctx, "city"), BANK))(f, ctx)
     if f.kind == FILE and not re.search(r"resume|\bcv\b|cover", f.label, re.I):
         return Missing("asks for an extra file") if f.required else Answer("", SKIP, note="optional upload left out")
+    got = None
     for rx, handler in RULES:
         if rx.search(f.label):
-            return handler(f, ctx)
-    return None
+            got = handler(f, ctx)
+            break
+    if got is None or isinstance(got, Missing):
+        return learned_answer(f, ctx) or got
+    return got
+
+
+def learned_answer(f: Field, ctx: dict) -> Answer | None:
+    """Your answer to the same question on an earlier form, if it fits this one."""
+    entry = ((ctx["bank"].get("learned") or {}) if isinstance(ctx["bank"], dict) else {}).get(question_key(f.label))
+    if not isinstance(entry, dict) or entry.get("value") in (None, "", []):
+        return None
+    value = entry["value"]
+    note = f"your answer for {entry['company']}" if entry.get("company") else "your earlier answer"
+    if f.kind == MULTI:
+        chosen = [o for o in f.options if o in (value if isinstance(value, list) else [value])]
+        return Answer(chosen, YOU, True, note) if chosen else None
+    if isinstance(value, list):
+        return None
+    if f.kind in (SELECT, BOOLEAN):
+        return Answer(value, YOU, True, note) if value in f.options else None
+    return Answer(str(value), YOU, True, note)
 
 
 def is_salary(f: Field) -> bool:

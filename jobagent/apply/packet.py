@@ -37,6 +37,11 @@ def bank_path() -> Path:
     return config.PROFILE_DIR / "answers.yaml"
 
 
+def learned_path() -> Path:
+    """Your answers from the tracker page, kept for the same question on later forms."""
+    return config.DATA_DIR / "learned_answers.json"
+
+
 def path_for(url: str) -> Path:
     return packets_dir() / f"{tracker.job_id(url)}.json"
 
@@ -46,13 +51,19 @@ def _greenhouse_boards() -> dict[str, str]:
             if e.ats == "greenhouse" and e.company}
 
 
+# Raise when the way answers are drafted changes, so packets not yet approved are rebuilt.
+ANSWERS_VERSION = 2
+
+
 def bank_hash(bank: dict) -> str:
-    return hashlib.sha1(json.dumps(bank or {}, sort_keys=True, default=str).encode()).hexdigest()[:12]
+    """The bank and the answering version a packet was built with."""
+    key = {"bank": bank or {}, "version": ANSWERS_VERSION}
+    return hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 
 def _stale(path: Path, current_bank: str) -> bool:
     """A packet not yet approved (waiting on you or for review) is rebuilt once the
-    answer bank changes. Approved and by-hand packets keep your decisions."""
+    answer bank (or ANSWERS_VERSION) changes. Approved and by-hand packets keep your decisions."""
     try:
         old = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -192,7 +203,7 @@ def prepare(client=None, max_jobs: int = 20, log=print) -> dict:
     """
     from ..cv.content import load_source
     source = load_source(config.CV_SOURCE_PATH)
-    bank = load_bank(bank_path())
+    bank = load_bank(bank_path(), learned_path())
     if not bank:
         log(f"No answer bank at {bank_path().relative_to(config.HOME)}: every bank question will be left open.")
     current = bank_hash(bank)
