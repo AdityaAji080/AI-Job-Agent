@@ -110,7 +110,7 @@ def build(job: dict, form: Form | None, answers: dict[str, Answer | tuple], prob
 
 def answer_form(form: Form, job: dict, source: dict, bank: dict, client=None) -> tuple[dict, list[dict]]:
     """Rules first; the model only for what the rules leave open."""
-    ctx = {"bank": bank, "source": source, "market": job.get("market", ""),
+    ctx = {"bank": bank, "source": source, "market": job.get("market", ""), "company": job.get("company", ""),
            "cv": job.get("cv", ""), "letter": (job.get("cover_letter") or "") if
            str(job.get("cover_letter", "")).endswith(".pdf") else ""}
     answers: dict[str, Answer | tuple] = {}

@@ -122,7 +122,7 @@ def test_bank_answers_greenhouse():
     assert got["veteran_status"].value == "I don't wish to answer"
     assert got["location"].value == "Singapore"
     # Left to the model: languages, the APAC question, salary.
-    assert got["question_19772326004"] is None                            # None: the model may draft it
+    assert isinstance(got["question_19772326004"], answers.Missing)       # languages: the bank's, and empty
     assert got["question_19772327004"] is None
     assert got["question_20871752004"] is None and answers.is_salary(f["question_20871752004"])
 
@@ -236,16 +236,15 @@ def test_packet_statuses(home):
     })
     got, usage = packet.answer_form(gh, job, SOURCE, bank(), client)
     # Bank text answers (location, the sponsorship text box) go to the model as a base too.
-    assert set(client.asked) == {"question_19772326004", "question_19772327004", "question_20871752004",
+    assert set(client.asked) == {"question_19772327004", "question_20871752004",
                                  "location", "question_19772332004"}
     assert got["location"].value == "Singapore" and got["location"].source == BANK   # no rewording: bank words kept
     p = packet.build(job, gh, got, [])
     assert p["status"] == packet.NEEDS_YOU
     assert [o["label"] for o in p["open"]] == ["What languages are you fluent in?"]
     assert usage and usage[0]["output"] == 200
-    # Once that question is answered, the packet goes to review.
-    client.replies["question_19772326004"] = {"answer": "English", "grounded_in": "cv"}
-    got, _ = packet.answer_form(gh, job, SOURCE, bank(), client)
+    # Once the bank has the answer, the packet goes to review.
+    got, _ = packet.answer_form(gh, job, SOURCE, bank(languages="English (native)"), client)
     assert packet.build(job, gh, got, [])["status"] == packet.REVIEW
     # Without the model, every non-bank required question stays open.
     got, _ = packet.answer_form(gh, job, SOURCE, bank(), None)
@@ -303,3 +302,27 @@ def test_bank_answer_as_base_for_the_model():
     got, _ = packet.answer_form(form, {"url": "u", "market": "Singapore", "cv": "c.pdf"}, SOURCE, bank(), client)
     assert got["n"].value == "I can start immediately." and got["n"].source == WRITTEN
     assert got["q"].value == "Yes" and got["q"].source == BANK
+
+
+def test_more_bank_questions():
+    b = bank(education={"highest": "Master's Degree", "graduation_year": 2026},
+             languages="English (native). No other languages.",
+             work_arrangement={"onsite": True, "hybrid": True, "remote": True})
+    b["legal"] = {**b["legal"], "relatives_at_company": False, "secondary_employment": False}
+    c = ctx(bank=b, company="Acme Robotics")
+    yn = dict(kind=forms.SELECT, options=["Yes", "No"], required=True)
+    ask = lambda label, **kw: answers.answer_by_rule(forms.Field("q", label, **(kw or yn)), c)  # noqa: E731
+    assert ask("Are you currently or have you ever been employed by Acme Robotics or contracted?").value == "No"
+    assert ask("Are you a former 1Password employee?").value == "No"
+    c["company"] = "Acme"                                  # an employer in the CV source
+    assert ask("Have you ever been employed at Acme before?").value == "Yes"
+    assert ask("Do you have any family members or close relatives currently employed at QRT?").value == "No"
+    assert ask("If hired, do you intend to hold any secondary employment or advisory roles?").value == "No"
+    assert ask("Are you comfortable with in-office/hybrid work arrangements at our Toronto office?").value == "Yes"
+    assert ask("Highest Diploma/qualification achieved", kind=forms.SELECT,
+               options=["Bachelor's Degree", "Master's Degree", "PhD"]).value == "Master's Degree"
+    assert ask("Graduation Year", kind=forms.SELECT, options=["2025", "2026", "2027"]).value == "2026"
+    lang = ask("What languages are you fluent in?", kind=forms.LONG_TEXT)
+    assert lang.value.startswith("English") and lang.base
+    assert ask("Please select up to 3 programming languages you are familiar with", kind=forms.MULTI,
+               options=["Python", "C++"]) is None          # not the spoken-language rule
