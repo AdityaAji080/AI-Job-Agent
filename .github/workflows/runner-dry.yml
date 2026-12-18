@@ -1,0 +1,63 @@
+name: Dry-run the application runner
+
+# Fills approved application packets into the real forms in a headless browser, reads
+# every field back and saves a screenshot, WITHOUT submitting anything (this workflow has
+# no way to submit: real applications go from your own computer). Results, screenshots
+# and page copies go to data/runs/ in the private data repo, never to this repo's logs or
+# artifacts, since they hold your answers.
+
+on:
+  workflow_dispatch:
+    inputs:
+      max:
+        description: "Most jobs to try"
+        default: "10"
+      job:
+        description: "Only this job id (optional)"
+        default: ""
+      html:
+        description: "Also save each page's HTML (to fix the runner)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: job-agent
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      JOBAGENT_HOME: private
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ vars.DATA_REPO }}
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: private
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt playwright
+      - run: python -m playwright install --with-deps chromium
+
+      - name: Dry run (nothing is submitted)
+        env:
+          JOB: ${{ inputs.job }}
+        run: python -m jobagent.apply run --dry-run-only ${{ inputs.html && '--keep-html' || '' }} --max "${{ inputs.max }}" ${JOB:+--job "$JOB"}
+
+      - name: Save results to the data repository
+        if: always()
+        working-directory: private
+        run: |
+          git config user.name "job-agent"
+          git config user.email "job-agent@users.noreply.github.com"
+          git add data/runs data/packets
+          if git diff --cached --quiet; then
+            echo "Nothing new to save."
+          else
+            git commit -m "Runner dry run $(date -u +%Y-%m-%d)"
+            git pull --rebase
+            git push
+          fi

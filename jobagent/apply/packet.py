@@ -26,6 +26,7 @@ from .answers import SKIP, Answer, Missing, answer_by_rule, is_salary, load_bank
 from .forms import Field, Form, FormError, locate, read_form
 
 REVIEW, NEEDS_YOU, BY_HAND = "review", "needs_you", "by_hand"
+APPROVED = "approved"      # set from the tracker page (tracker.apply_approvals); the runner's queue
 VERSION = 1
 
 
@@ -52,7 +53,7 @@ def _greenhouse_boards() -> dict[str, str]:
 
 
 # Raise when the way answers are drafted changes, so packets not yet approved are rebuilt.
-ANSWERS_VERSION = 2
+ANSWERS_VERSION = 3
 
 
 def bank_hash(bank: dict) -> str:

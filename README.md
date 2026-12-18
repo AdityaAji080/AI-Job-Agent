@@ -416,6 +416,26 @@ writing a packet of proposed answers to `data/packets/<job id>.json`. Nothing is
 variable `MAX_PACKETS` (default 20) caps packets per run. Tests in `tests/test_apply.py`
 use forms recorded from each portal.
 
+## Applying: the runner (optional, runs on your own computer)
+
+`python -m jobagent.apply run` fills each **approved** packet into the real application
+form in a browser (Greenhouse, Ashby, Lever), reads every field back, and saves a
+screenshot and a report to `data/runs/<date>/`. Without `--submit` nothing is sent.
+
+With `--submit`, a job is sent only when every required field read back exactly as you
+approved it, the form asks nothing the packet doesn't know, and no captcha is showing; then
+the runner waits for the site's confirmation, marks the job applied and sets the packet to
+`submitted`. Anything else stops the job; with `--show --wait N` its form stays open N
+minutes for you to finish (a captcha, a question the packet lacks), and the runner records
+the confirmation if you submit.
+
+Run it from your own computer, where the sites see your own address, as when you apply by
+hand. On Windows, `runner/setup-windows.ps1 -DataRepo you/your-data` installs it under
+`%USERPROFILE%\job-agent`; `runner/run-applications.ps1` runs it (dry run, or `-Submit`) and
+pushes the results to your data repo; `setup-windows.ps1 ... -Schedule` adds a daily
+scheduled task. Actions → *Dry-run the application runner* checks forms from GitHub without
+sending anything (results go to the data repo only).
+
 ## Measuring CV quality against cost
 
 `python -m jobagent.cv.evaluate` (or Actions → *Evaluate CV tailoring*) tailors a fixed set

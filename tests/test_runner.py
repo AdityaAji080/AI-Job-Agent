@@ -1,0 +1,74 @@
+"""The runner's bookkeeping (the browser part is checked by dry runs on real forms)."""
+import json
+
+import pytest
+
+from jobagent import config
+from jobagent.apply import packet, runner
+from jobagent.apply.forms import FILE, LOCATION, MULTI, SELECT, TEXT
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+    (tmp_path / "data" / "packets").mkdir(parents=True)
+    return tmp_path
+
+
+def write(home, pid, **kw):
+    p = {"id": pid, "company": "Acme", "role": "Eng", "portal": "greenhouse", "apply_url": "https://x/apply",
+         "status": "approved", "approved_at": "2026-12-18T10:00:00Z", "fields": [], **kw}
+    (home / "data" / "packets" / f"{pid}.json").write_text(json.dumps(p))
+    return p
+
+
+def test_queue_takes_only_approved_packets_on_filled_portals(home):
+    write(home, "a", approved_at="2026-12-18T11:00:00Z")
+    write(home, "b")
+    write(home, "c", status="review")
+    write(home, "d", portal="workday")
+    write(home, "e", status="submitted")
+    assert [p["id"] for p in runner.queue()] == ["b", "a"]
+    assert [p["id"] for p in runner.queue(["a"])] == ["a"]
+
+
+@pytest.mark.parametrize("wanted,got,kind,ok", [
+    ("Jane", " jane ", TEXT, True),
+    ("https://github.com/x", "github.com/x", TEXT, True),
+    ("Yes", "No", SELECT, False),
+    (["A", "B"], ["B", "A"], MULTI, True),
+    ("Bedford, Nova Scotia, Canada", "Bedford, NS, Canada", LOCATION, True),
+    ("Bedford, Nova Scotia, Canada", "Halifax, NS", LOCATION, False),
+    ("applications/x/Jane_CV.pdf", "Jane_CV.pdf", FILE, True),
+    ("applications/x/Jane_CV.pdf", "", FILE, False),
+])
+def test_read_back_comparison(wanted, got, kind, ok):
+    assert runner.same(wanted, got, kind) is ok
+
+
+def test_record_dry_run_keeps_packet_approved(home):
+    p = write(home, "a")
+    res = runner.RunResult("a", "Acme", "Eng", runner.FILLED, "2026-12-18T12:00:00+00:00", False)
+    runner.record(p, res)
+    saved = json.loads((home / "data" / "packets" / "a.json").read_text())
+    assert saved["status"] == packet.APPROVED and saved["run"]["status"] == runner.FILLED
+    assert (home / "data" / "runs" / "2026-12-18" / "a.json").exists()
+    assert runner.queue() and runner.queue()[0]["id"] == "a"     # still to do
+
+
+def test_record_submission_marks_applied(home, monkeypatch):
+    marked = []
+    from jobagent import tracker
+    monkeypatch.setattr(tracker, "apply_marks", lambda marks: marked.extend(marks) or len(marks))
+    p = write(home, "a")
+    runner.record(p, runner.RunResult("a", "Acme", "Eng", runner.SUBMITTED, "2026-12-18T12:00:00+00:00", True))
+    saved = json.loads((home / "data" / "packets" / "a.json").read_text())
+    assert saved["status"] == runner.SUBMITTED and saved["submitted_at"]
+    assert marked == [{"id": "a", "applied": "yes"}]
+    assert runner.queue() == []
+
+
+def test_dry_run_only_refuses_submit():
+    from jobagent.apply.__main__ import main
+    with pytest.raises(SystemExit, match="refusing"):
+        main(["run", "--submit", "--dry-run-only"])
