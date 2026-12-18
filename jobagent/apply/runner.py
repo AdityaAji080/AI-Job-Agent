@@ -133,6 +133,17 @@ _STATES = {"nova scotia": "ns", "new brunswick": "nb", "ontario": "on", "british
            "alberta": "ab", "manitoba": "mb", "saskatchewan": "sk", "kerala": "kl", "karnataka": "ka"}
 
 
+_COUNTRY_CODES = {"canada": ["ca", "can"], "india": ["in", "ind"], "singapore": ["sg", "sgp"],
+                  "united states": ["us", "usa"], "united kingdom": ["uk", "gb", "gbr"]}
+
+
+def _place_hit(bit: str, wanted: set[str]) -> bool:
+    """One part of a suggestion ("Keralam", "IND", "NS") names one of the wanted parts."""
+    if bit in wanted:
+        return True
+    return any(len(w) >= 4 and len(bit) >= 4 and (bit.startswith(w) or w.startswith(bit)) for w in wanted)
+
+
 def _words(s: str) -> set[str]:
     return set(re.findall(r"[a-z0-9+]+", _norm(s)))
 
@@ -154,13 +165,13 @@ def best_option(options: list[str], value: str, kind: str = SELECT) -> int | Non
         city, rest = parts[0], parts[1:]
         extra = set()
         for r in rest:
-            extra |= {r, _STATES.get(r, r)}
+            extra |= {r, _STATES.get(r, r), *_COUNTRY_CODES.get(r, [])}
         scored = []
         for i, t in enumerate(texts):
             bits = [b.strip() for b in t.split(",")]
             if not bits or bits[0] != city:
                 continue
-            hits = sum(1 for b in bits[1:] if b in extra)
+            hits = sum(1 for b in bits[1:] if _place_hit(b, extra))
             if rest and not hits:
                 continue        # same city name elsewhere (Kingston, Jamaica)
             scored.append((hits, -len(t), i))
