@@ -113,6 +113,10 @@ MAX_BUDGET_USD = float(os.environ.get("MAX_BUDGET_USD", "2.00"))
 # (at least this share), and is skipped when under DISCOVERY_MIN_USD. 0 turns it off.
 DISCOVERY_RESERVE = float(os.environ.get("DISCOVERY_RESERVE", "0.3"))
 DISCOVERY_MIN_USD = 0.25
+# Extra budget for the discovery session, on top of what the judging session left of
+# MAX_BUDGET_USD. Discovery (finding new employers' careers pages and boards) is what keeps
+# the tracker from returning to the same employers, so it gets its own money. 0 turns it off.
+DISCOVERY_EXTRA_USD = float(os.environ.get("DISCOVERY_EXTRA_USD", "1.50"))
 MODEL = os.environ.get("JOBAGENT_MODEL", "sonnet")
 
 # --- Harvester --------------------------------------------------------------
@@ -146,7 +150,12 @@ MCF_SEARCH_TERMS = _SEARCH_TERMS or [
     "backend engineer", "solutions engineer",
 ]
 MCF_PAGES_PER_TERM = 3      # x 50 results per page
-MCF_MAX_AGE_DAYS = 45       # postings older than this are ignored at harvest
+# Hard cut-off: a job posted (or reposted) more than this many days ago is never recorded.
+# The harvester drops older postings before the model sees them, and add_jobs refuses any
+# job whose posting date is older or unknown. The date is the board's own: Greenhouse's
+# first publication, MyCareersFuture's latest (re)posting, and so on.
+MAX_POSTING_AGE_DAYS = int(os.environ.get("MAX_POSTING_AGE_DAYS", "15"))
+MCF_MAX_AGE_DAYS = min(45, MAX_POSTING_AGE_DAYS)  # postings older than this are ignored at harvest
 
 # --- Title prefilter ----------------------------------------------------------
 # A title must match INCLUDE and must not match EXCLUDE. Deliberately loose:
@@ -354,9 +363,8 @@ def check_markets() -> str:
 
 
 REMOTE = re.compile(r"remote|anywhere|distributed|work from home|\bwfh\b", re.I)
-STALE_DAYS = 90
+STALE_DAYS = MAX_POSTING_AGE_DAYS
 # Freshness tiers for ranking. Early applicants are screened first, so postings up to
-# FRESH_DAYS old are worked before anything else, and ones older than OLD_DAYS go last
-# (still judged: an old posting for a rare, well-matched role is worth recording).
+# FRESH_DAYS old are worked before anything else; OLD_DAYS is the cut-off itself.
 FRESH_DAYS = 7
-OLD_DAYS = 30
+OLD_DAYS = MAX_POSTING_AGE_DAYS

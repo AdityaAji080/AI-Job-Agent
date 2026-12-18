@@ -6,7 +6,7 @@ without ever dropping something the model might want. When in doubt, keep.
 from __future__ import annotations
 
 import re
-from datetime import date
+from datetime import date, datetime
 
 from . import config
 
@@ -168,6 +168,44 @@ def age_days(posted: str, today: date | None = None) -> int | None:
         return ((today or date.today()) - date.fromisoformat(posted)).days
     except (TypeError, ValueError):
         return None
+
+
+_DATE_FORMATS = ("%Y-%m-%d", "%d %b %Y", "%d %B %Y", "%b %d, %Y", "%B %d, %Y", "%b %d %Y",
+                 "%B %d %Y", "%d/%m/%Y", "%Y/%m/%d")
+_ISO_PREFIX = re.compile(r"^\s*(\d{4}-\d{2}-\d{2})")
+_OLDER_THAN = re.compile(r"(\d+)\s*\+\s*days?", re.I)  # Workday's "Posted 30+ Days Ago"
+
+
+def parse_posted(text: str) -> date | None:
+    """A posting date as written on a listing ("2026-12-03", "3 Dec 2026", "Dec 3, 2026"),
+    or None when it isn't a full date. Relative dates are not parsed here: the agent
+    resolves them against today's date before passing them on."""
+    t = " ".join((text or "").replace(".", "").split())
+    if not t:
+        return None
+    m = _ISO_PREFIX.match(t)
+    if m:
+        t = m.group(1)
+    for fmt in _DATE_FORMATS:
+        try:
+            return datetime.strptime(t, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def posting_age(posted: str, today: date | None = None) -> int | None:
+    """Days since the listing was posted (0 for a date in the future), or None if unknown."""
+    d = parse_posted(posted)
+    if d is None:
+        return None
+    return max(0, ((today or date.today()) - d).days)
+
+
+def older_than_note(note: str) -> int | None:
+    """The lower bound a board gives instead of a date ("30+ days ago" -> 30), or None."""
+    m = _OLDER_THAN.search(note or "")
+    return int(m.group(1)) if m else None
 
 
 _FUTURE_YEAR = re.compile(r"\b(20\d\d)\b")

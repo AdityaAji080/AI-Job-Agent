@@ -221,6 +221,22 @@ def recently_recorded(days: int, today: date | None = None) -> dict[str, str]:
     return latest
 
 
+def recent_employer_names(days: int, today: date | None = None) -> list[str]:
+    """Employers (as written in the tracker and archives) with a job recorded in the last
+    `days` days, one name per employer."""
+    today = today or date.today()
+    names: dict[str, str] = {}
+    for j in read_jobs() + _all_archived():
+        try:
+            age = (today - date.fromisoformat(j.get("date_added", ""))).days
+        except (TypeError, ValueError):
+            continue
+        key = company_key(j.get("company", ""))
+        if key and 0 <= age < days:
+            names.setdefault(key, j["company"].strip())
+    return list(names.values())
+
+
 def employer_history() -> dict[str, str]:
     """company_key -> the latest date a job of theirs was recorded, ever."""
     return recently_recorded(100_000)
