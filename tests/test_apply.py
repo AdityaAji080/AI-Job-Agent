@@ -335,3 +335,56 @@ def test_worked_here_with_sentence_options():
                              "I am currently a full/part-time employee for Rubrik", "I was previously a contractor for Rubrik"])
     a = answers.answer_by_rule(f, ctx(company="Rubrik"))
     assert a.value.startswith("I have never") and a.review
+
+
+def _q(label, kind=forms.TEXT, options=(), required=True):
+    return forms.Field("q", label, kind=kind, required=required, options=list(options))
+
+
+ADDRESS = {"Canada": {"line1": "1 Main St", "city": "Halifax", "province": "Nova Scotia", "postal_code": "B3H 1A1"}}
+
+
+def test_address_fields_per_market():
+    c = ctx("Canada", bank=bank(address=ADDRESS))
+    assert answers.answer_by_rule(_q("Address Line 1"), c).value == "1 Main St"
+    assert answers.answer_by_rule(_q("Address Line 2 (Optional)", required=False), c).source == SKIP
+    assert answers.answer_by_rule(_q("City"), c).value == "Halifax"
+    assert answers.answer_by_rule(_q("State/Province"), c).value == "Nova Scotia"
+    assert answers.answer_by_rule(_q("Postal/Zip Code"), c).value == "B3H 1A1"
+    provinces = ["Alberta", "Nova Scotia", "Ontario"]
+    assert answers.answer_by_rule(_q("In which province do you currently reside?", forms.SELECT, provinces), c).value == "Nova Scotia"
+    # No address for the market: ask, don't guess.
+    assert isinstance(answers.answer_by_rule(_q("City"), ctx("Singapore", bank=bank(address=ADDRESS))), answers.Missing)
+
+
+def test_work_status_aliases_pick_the_forms_wording():
+    auth = bank()["work_authorization"]
+    auth["Singapore"] = {"authorized": False, "sponsorship": True, "status": "I need an Employment Pass",
+                         "aliases": ["Employment Pass", "Work Visa"]}
+    f = _q("What is your work eligibility in Singapore?", forms.SELECT,
+           ["Singaporean", "Singapore PR", "Work Visa", "I'm not eligible to work in Singapore"])
+    a = answers.answer_by_rule(f, ctx(bank=bank(work_authorization=auth)))
+    assert a.value == "Work Visa" and a.review
+
+
+def test_language_level_for_a_language_not_spoken():
+    c = ctx(bank=bank(languages="English (native). No other languages."))
+    f = _q("What is your current level of proficiency in French?", forms.SELECT,
+           ["No proficiency", "Beginner", "Intermediate", "Fluent / Native"])
+    assert answers.answer_by_rule(f, c).value == "No proficiency"
+    f = _q("How would you describe your level of French?", forms.SELECT, ["Advanced", "Basic", "I don't speak French"])
+    assert answers.answer_by_rule(f, c).value == "I don't speak French"
+
+
+def test_desired_base_salary_is_not_current_salary():
+    f = _q("What is the beginning of your desired annual base salary range?")
+    assert answers.answer_by_rule(f, ctx()) is None and answers.is_salary(f)
+    assert not answers.is_salary(_q("Last Bonus Currency"))
+
+
+@pytest.mark.parametrize("status,rebuilt", [("needs_you", True), ("review", True), ("approved", False), ("by_hand", False)])
+def test_packets_rebuilt_when_bank_changes_unless_decided(tmp_path, status, rebuilt):
+    path = tmp_path / "p.json"
+    path.write_text(json.dumps({"status": status, "bank": "old"}))
+    assert packet._stale(path, "new") is rebuilt
+    assert packet._stale(path, "old") is False
