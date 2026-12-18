@@ -94,6 +94,21 @@ button,input,select{font:inherit;color:inherit}
 .tag.rejected,.tag.no_response{background:var(--chip);color:var(--mute)}.tag.assessment,.tag.interview{background:#f5c400;color:#111}.tag.offer{background:var(--ok);color:var(--panel)}
 .job.out-rejected{border-left-color:var(--line)}.job.out-interview,.job.out-assessment{border-left-color:#f5c400}.job.out-offer{border-left-color:var(--ok)}
 .empty{background:var(--panel);border-radius:12px;padding:28px;text-align:center;color:var(--mute)}
+.tag.rv{background:var(--chip);border:1px solid var(--red);color:var(--red)}.tag.ny{background:#f5c400;color:#111}.tag.ok{background:var(--ok);color:var(--panel)}
+.pk{border-top:1px solid var(--line);margin-top:6px;padding-top:10px;display:grid;gap:10px}
+.pk .intro{font-size:13.5px;color:var(--mute);margin:0}
+.fq{display:grid;gap:4px;padding:8px 10px;border-radius:10px;background:var(--chip)}
+.fq.open{outline:2px solid #f5c400}.fq.chk{outline:1px dashed var(--line)}
+.fq label{font-size:14px;font-weight:600}
+.fq label em{font-style:normal;color:var(--red)}
+.fq input,.fq select,.fq textarea{width:100%;border-radius:8px;border:1px solid var(--line);background:var(--panel);padding:8px 10px;font-size:15px}
+.fq textarea{min-height:96px;resize:vertical}
+.fq .src{font-size:12.5px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 10px}
+.fq .src b{color:var(--ink);font-weight:600}
+.fq .why2{color:#b07d00;font-weight:600}
+.fq .file{font-size:14px}
+.pk .acts2{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.pk .msg{font-size:13.5px;color:var(--red)}
 .note{font-size:13px;color:var(--mute)}
 </style>
 <section aria-label="Jobs">
@@ -121,6 +136,7 @@ button,input,select{font:inherit;color:inherit}
 {
 let REPO = "", GOAL = 6; const MKTORDER = ["Singapore","India","Canada","United States"];
 let jobs = [], marks = {}, outs = [], meta = null, snapAt = null, tab = "todo", db = null, busy = new Set();
+let packets = {}, approvals = {}, openPk = new Set(), drafts = {}, pkMsg = {};
 const rank = m => { const i = MKTORDER.indexOf(m); return i<0?99:i; };
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -159,11 +175,13 @@ function render(){
     const s = state(j), b = busy.has(j.id), fresh = j.date_added===today;
     const tag = j.archived ? (LABEL[j.status] ? `<span class="tag ${esc(j.status)}">${esc(LABEL[j.status])}</span>` : `<span class="tag d">archived</span>`)
       : s.pending ? `<span class="tag p">waiting to sync</span>` : s.eff ? `<span class="tag d">in jobs.csv</span>` : "";
+    const pk = !j.archived && !s.eff ? packets[j.id] : null;
+    const pkTag = pk ? packetTag(pk) : "";
     const acts = j.archived ? "" : s.eff
       ? `<button class="btn" data-a="undo" data-id="${esc(j.id)}" ${b?"disabled":""}>Undo</button>`
       : `<button class="btn" data-a="no" data-id="${esc(j.id)}" ${b?"disabled":""}>Skip</button><button class="btn yes" data-a="yes" data-id="${esc(j.id)}" ${b?"disabled":""}>Applied</button>`;
     return `<article class="job ${s.eff}">
-      <div class="top"><div class="co">${esc(j.company)} <span>· ${esc(j.role)}</span></div>${tag}</div>
+      <div class="top"><div class="co">${esc(j.company)} <span>· ${esc(j.role)}</span></div>${tag}${pkTag}</div>
       <div class="meta"><span class="mk">${esc(j.market||"Unknown")}</span><span>${esc(j.location)}</span>${j.exp?`<span>${esc(j.exp)}</span>`:""}${j.pay?`<span>${esc(j.pay)}</span>`:""}${j.posted?`<span>posted ${esc(ago(j.posted))}</span>`:""}<span class="${fresh?"new":""}">added ${esc(ago(j.date_added))}</span>${j.archived?`<span>archived ${esc(ago(j.archived))}</span>`:""}${j.deadline?`<span>${esc(j.deadline)}</span>`:""}</div>
       ${j.why?`<p class="why" title="Show all">${esc(j.why)}</p>`:""}
       <div class="acts">
@@ -171,9 +189,78 @@ function render(){
         ${j.cv?`<a class="btn" href="${esc(gh("blob",j.cv))}" target="_blank" rel="noopener">CV ↗</a>`:`<span class="note">CV not ready yet</span>`}
         ${j.letter?`<a class="btn" href="${esc(gh("blob",j.letter))}" target="_blank" rel="noopener">Letter ↗</a>`:""}
         ${dir(j.cv)?`<a class="btn" href="${esc(gh("tree",dir(j.cv)))}" target="_blank" rel="noopener">Folder ↗</a>`:""}
+        ${pk?`<button class="btn" data-a="pk" data-id="${esc(j.id)}" aria-expanded="${openPk.has(j.id)}">${openPk.has(j.id)?"Hide answers":"Answers"}</button>`:""}
         <span class="sp"></span>${acts}
-      </div></article>`;
+      </div>${pk && openPk.has(j.id) ? packetPanel(pk) : ""}</article>`;
   }).join("");
+}
+
+const SRC = {bank:"your answer bank", cv:"your CV source", file:"file", written:"written by Claude", estimate:"salary estimate", skip:"left blank", you:"you"};
+function packetTag(p){
+  if(approvals[p.id]) return `<span class="tag p">${approvals[p.id].decision==="by_hand"?"by hand":"approval"} waiting to sync</span>`;
+  if(p.status==="review") return `<span class="tag rv">answers ready to review</span>`;
+  if(p.status==="needs_you") return `<span class="tag ny">needs you: ${p.open.length}</span>`;
+  if(p.status==="approved") return `<span class="tag ok">approved</span>`;
+  if(p.status==="by_hand") return `<span class="tag d">apply by hand</span>`;
+  return "";
+}
+const cur = (p, f) => { const d = drafts[p.id]; if(d && f.key in d) return d[f.key]; const a = f.answer; return a ? a.value : (f.kind==="multi_select"?[]:""); };
+function fieldRow(p, f, i){
+  const a = f.answer, v = cur(p, f), id = `f${p.id}${i}`, k = esc(f.key);
+  const open = !a && f.required, chk = a && a.review;
+  let input;
+  if(f.kind==="file"){
+    input = `<div class="file">${a && a.value ? esc(String(a.value).split("/").pop()) : "<i>no file</i>"}${a && a.value && REPO ? ` · <a href="${esc(gh("blob",a.value))}" target="_blank" rel="noopener">open ↗</a>`:""}</div>`;
+  } else if(f.options.length && (f.kind==="select"||f.kind==="boolean")){
+    input = `<select id="${id}" data-k="${k}" data-p="${esc(p.id)}"><option value="">Choose…</option>${f.options.map(o=>`<option ${o===v?"selected":""}>${esc(o)}</option>`).join("")}</select>`;
+  } else if(f.options.length && f.kind==="multi_select"){
+    const vs = Array.isArray(v) ? v : [v];
+    input = `<select id="${id}" multiple size="${Math.min(6,f.options.length)}" data-k="${k}" data-p="${esc(p.id)}">${f.options.map(o=>`<option ${vs.includes(o)?"selected":""}>${esc(o)}</option>`).join("")}</select>`;
+  } else if(f.kind==="long_text"){
+    input = `<textarea id="${id}" data-k="${k}" data-p="${esc(p.id)}">${esc(v)}</textarea>`;
+  } else {
+    input = `<input id="${id}" type="text" data-k="${k}" data-p="${esc(p.id)}" value="${esc(v)}">`;
+  }
+  const src = a ? `<span>from <b>${esc(SRC[a.source]||a.source)}</b></span>${a.review?`<span><b>check this</b></span>`:""}${a.note?`<span>${esc(a.note)}</span>`:""}`
+                : `<span class="why2">${f.required?"Needs your answer":"Optional, left blank"}${f.why_open?": "+esc(f.why_open):""}</span>`;
+  return `<div class="fq ${open?"open":chk?"chk":""}"><label for="${id}">${esc(f.label)}${f.required?" <em>*</em>":""}</label>${f.help?`<div class="src">${esc(f.help.slice(0,240))}</div>`:""}${input}<div class="src">${src}</div></div>`;
+}
+function packetPanel(p){
+  if(p.status==="by_hand" && !p.fields.length)
+    return `<div class="pk"><p class="intro">${esc((p.problems||[]).join("; ")||"This portal isn't covered yet.")} Apply from the posting with your CV.</p></div>`;
+  const where = p.portal ? `${p.portal[0].toUpperCase()+p.portal.slice(1)} form` : "Form";
+  const ap = approvals[p.id];
+  return `<div class="pk">
+    <p class="intro">${where}${p.captcha?" · has a captcha, so you'll finish it":""} · prepared ${esc(ago(String(p.prepared_at||"").slice(0,10)))}. Yellow: needs your answer. Dashed: check it. Nothing is sent from here: approving marks the answers ready for the next step.</p>
+    ${p.fields.map((f,i)=>fieldRow(p,f,i)).join("")}
+    <div class="acts2">
+      ${ap?`<button class="btn" data-a="pkundo" data-id="${esc(p.id)}">Undo</button>`:
+        `<button class="btn" data-a="pkhand" data-id="${esc(p.id)}">I'll apply by hand</button><button class="btn yes" data-a="pkok" data-id="${esc(p.id)}">${p.status==="approved"?"Save changes":"Approve answers"}</button>`}
+      <span class="msg">${esc(pkMsg[p.id]||"")}</span>
+    </div></div>`;
+}
+function readPanel(p){
+  const out = {}; let missing = [];
+  for(const f of p.fields){
+    if(f.kind==="file") continue;
+    const el = document.querySelector(`[data-p="${CSS.escape(p.id)}"][data-k="${CSS.escape(f.key)}"]`);
+    const v = !el ? cur(p,f) : el.multiple ? [...el.selectedOptions].map(o=>o.value) : el.value.trim();
+    const was = f.answer ? f.answer.value : (f.kind==="multi_select"?[]:"");
+    if(JSON.stringify(v)!==JSON.stringify(was)) out[f.key] = v;
+    if(f.required && (Array.isArray(v)? !v.length : !v)) missing.push(f.label);
+  }
+  return {answers: out, missing};
+}
+async function decide(id, decision){
+  const p = packets[id]; if(!db || !p) return;
+  const {answers, missing} = readPanel(p);
+  if(decision==="approve" && missing.length){ pkMsg[id] = `Still needs: ${missing.slice(0,3).join("; ")}${missing.length>3?"…":""}`; render(); return; }
+  pkMsg[id] = "";
+  try{
+    await db.collection("approvals").doc(id).set({id, decision, answers: decision==="approve"?answers:{}, packet_hash:p.hash, at:new Date().toISOString(), company:p.company, role:p.role});
+    delete drafts[id];
+  }catch(e){ pkMsg[id] = "Could not save: " + (e && e.message || e); }
+  render();
 }
 
 const LABEL = {rejected:"Rejected", no_response:"No response (30 days)", assessment:"Assessment", interview:"Interview", offer:"Offer"};
@@ -217,7 +304,17 @@ $("q").addEventListener("input", render);
 $("list").addEventListener("click", e => {
   const w = e.target.closest(".why"); if(w){ w.classList.toggle("open"); return; }
   const b = e.target.closest("button[data-a]"); if(!b) return;
-  mark(b.dataset.id, b.dataset.a==="undo" ? "" : b.dataset.a);
+  const id = b.dataset.id, act = b.dataset.a;
+  if(act==="pk"){ openPk.has(id) ? openPk.delete(id) : openPk.add(id); render(); return; }
+  if(act==="pkok"){ decide(id, "approve"); return; }
+  if(act==="pkhand"){ decide(id, "by_hand"); return; }
+  if(act==="pkundo"){ db && db.collection("approvals").doc(id).delete().catch(()=>{}); return; }
+  mark(id, act==="undo" ? "" : act);
+});
+$("list").addEventListener("input", e => {
+  const el = e.target.closest("[data-k]"); if(!el) return;
+  const d = drafts[el.dataset.p] = drafts[el.dataset.p] || {};
+  d[el.dataset.k] = el.multiple ? [...el.selectedOptions].map(o=>o.value) : el.value;
 });
 try{ const s = JSON.parse(localStorage.getItem("jt-view")||"{}"); if(s.sort) $("sort").value = s.sort; }catch(e){}
 $("sort").addEventListener("change", () => { try{ localStorage.setItem("jt-view", JSON.stringify({sort:$("sort").value})); }catch(e){} });
@@ -235,6 +332,8 @@ $("sort").addEventListener("change", () => { try{ localStorage.setItem("jt-view"
   }, e => { clearTimeout(timer); $("list").innerHTML = `<div class="empty">Couldn't load jobs: ${esc(e && e.message || e)}</div>`; });
   db.collection("marks").onSnapshot(s => { const m = {}; for(const d of s.docs){ const x = d.data(); m[d.id] = x; } marks = m; render(); }, () => {});
   db.collection("outcomes").onSnapshot(s => { outs = s.docs.map(d => d.data()); render(); }, () => {});
+  db.collection("packets").onSnapshot(s => { const m = {}; for(const d of s.docs){ const x = d.data(); if(x && x.id && Array.isArray(x.fields)) m[x.id] = x; } packets = m; render(); }, () => {});
+  db.collection("approvals").onSnapshot(s => { const m = {}; for(const d of s.docs){ m[d.id] = d.data(); } approvals = m; render(); }, () => {});
   let wired = false;
   db.doc("meta/sync").onSnapshot(s => { meta = s.exists ? s.data() : null; syncInfo(); if(!wired && meta && /^trig_\w+$/.test(meta.trigger_id || "")){ wired = true; wire(meta.trigger_id); } }, () => {});
   $("syncMsg").textContent = "To sync sooner, ask Claude to sync the job tracker.";

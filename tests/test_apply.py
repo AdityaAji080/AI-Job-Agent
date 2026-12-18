@@ -326,3 +326,12 @@ def test_more_bank_questions():
     assert lang.value.startswith("English") and lang.base
     assert ask("Please select up to 3 programming languages you are familiar with", kind=forms.MULTI,
                options=["Python", "C++"]) is None          # not the spoken-language rule
+
+
+def test_worked_here_with_sentence_options():
+    f = forms.Field("q", "Are you currently or have you ever been employed by Rubrik or contracted to provide services to Rubrik?",
+                    kind=forms.SELECT, required=True,
+                    options=["I have never been employed by Rubrik or contracted to provide services to Rubrik",
+                             "I am currently a full/part-time employee for Rubrik", "I was previously a contractor for Rubrik"])
+    a = answers.answer_by_rule(f, ctx(company="Rubrik"))
+    assert a.value.startswith("I have never") and a.review
