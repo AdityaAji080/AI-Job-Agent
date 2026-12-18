@@ -89,7 +89,7 @@ def test_singapore_keeps_mycareersfuture_in_these_settings():
 
 def test_starter_boards_keep_only_those_with_jobs_in_the_markets(tmp_path, monkeypatch):
     from jobagent import seed
-    from jobagent.ats import Board, Posting
+    from jobagent.ats import Posting
     from jobagent.harvest import BoardResult, to_candidate
     monkeypatch.setattr(config, "BOARDS_CSV", tmp_path / "boards.csv")
     starter = tmp_path / "starter.csv"

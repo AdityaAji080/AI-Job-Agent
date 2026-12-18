@@ -33,14 +33,14 @@ def test_queue_takes_only_approved_packets_on_filled_portals(home):
 
 
 @pytest.mark.parametrize("wanted,got,kind,ok", [
-    ("Aditya", " aditya ", TEXT, True),
+    ("Jane", " jane ", TEXT, True),
     ("https://github.com/x", "github.com/x", TEXT, True),
     ("Yes", "No", SELECT, False),
     (["A", "B"], ["B", "A"], MULTI, True),
     ("Kingston, Ontario, Canada", "Kingston, ON, Canada", LOCATION, True),
     ("Kingston, Ontario, Canada", "Ottawa, ON", LOCATION, False),
-    ("applications/x/Aditya_CV.pdf", "Aditya_CV.pdf", FILE, True),
-    ("applications/x/Aditya_CV.pdf", "", FILE, False),
+    ("applications/x/Jane_CV.pdf", "Jane_CV.pdf", FILE, True),
+    ("applications/x/Jane_CV.pdf", "", FILE, False),
 ])
 def test_read_back_comparison(wanted, got, kind, ok):
     assert runner.same(wanted, got, kind) is ok
