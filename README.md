@@ -385,8 +385,8 @@ each search run ends by reading the application form of every job whose CV is re
 writing a packet of proposed answers to `data/packets/<job id>.json`. Nothing is submitted.
 
 - **Portals:** Greenhouse (including career pages that embed it with `?gh_jid=`), Ashby
-  and Lever, through the questions each publishes for its own apply page. Other jobs get
-  a `by_hand` packet.
+  and Lever, through the questions each publishes for its own apply page; Workday through
+  the questions the runner reads on your PC (see below). Other jobs get a `by_hand` packet.
 - **Where answers come from:** facts that must never vary (contact details, work
   authorisation per market, notice period, consents, self-identification) from the
   answer bank, word for word; name and links from `cv_source.yaml`; the tailored CV and
@@ -419,12 +419,25 @@ use forms recorded from each portal.
 ## Applying: the runner (optional, runs on your own computer)
 
 `python -m jobagent.apply run` fills each **approved** packet into the real application
-form in a browser (Greenhouse, Ashby), reads every field back, and saves a
+form in a browser (Greenhouse, Ashby, Workday), reads every field back, and saves a
 screenshot and a report to `data/runs/<date>/`. Without `--submit` nothing is sent.
 Lever turns automatic submits down ("There was an error verifying your application"), so
 Lever jobs are applied to by hand, with their approved answers in the packet; a site that
 does the same is recorded as not sent and set aside for you. The runner never tries to
 get past such checks.
+
+**Workday** needs an account at each employer and shows its questions only once you're
+signed in, a page at a time, so a Workday job takes two runs (`jobagent/apply/workday.py`).
+The first signs in (creating the account the first time, with the email in
+`cv_source.yaml` and one Workday password), walks the pages filling only bank facts so
+Next works, and saves the questions to `data/forms/<job id>.json`; it never submits. The
+next packet update builds a normal packet from them for you to approve. The run after
+that fills every page from the packet and, with `--submit`, submits from the Review page.
+A page with a question the packet lacks stops the job and the packet is rebuilt for you;
+a captcha, an email to verify, or a password the site won't take stops it too. The
+password is set once with `python -m jobagent.apply workday-password` (kept in Windows
+Credential Manager, or set `JOBAGENT_WORKDAY_PASSWORD`); `data/workday_accounts.json`
+records only which employers have an account.
 
 With `--submit`, a job is sent only when every required field read back exactly as you
 approved it, the form asks nothing the packet doesn't know, and no captcha is showing; then
