@@ -235,7 +235,10 @@ def test_packet_statuses(home):
         "question_20871752004": {"answer": "SGD 7,500 monthly", "grounded_in": "estimate"},
     })
     got, usage = packet.answer_form(gh, job, SOURCE, bank(), client)
-    assert set(client.asked) == {"question_19772326004", "question_19772327004", "question_20871752004"}
+    # Bank text answers (location, the sponsorship text box) go to the model as a base too.
+    assert set(client.asked) == {"question_19772326004", "question_19772327004", "question_20871752004",
+                                 "location", "question_19772332004"}
+    assert got["location"].value == "Singapore" and got["location"].source == BANK   # no rewording: bank words kept
     p = packet.build(job, gh, got, [])
     assert p["status"] == packet.NEEDS_YOU
     assert [o["label"] for o in p["open"]] == ["What languages are you fluent in?"]
@@ -275,3 +278,28 @@ def test_location_by_market():
     where = forms.Field("w", "Where are you currently based?", kind=forms.SELECT,
                         options=["Canada", "Singapore", "Other"], required=True)
     assert answers.answer_by_rule(where, ctx("Canada", bank=b)).value == "Canada"
+
+
+def test_bank_answer_as_base_for_the_model():
+    sp = forms.Field("q", "Will you require visa sponsorship to work in the country where this position is based?",
+                     required=True)
+    nums = draft.allowed_numbers(SOURCE, bank(), {})
+    ok, _ = draft.check(sp, {"answer": "Yes, I will need an Employment Pass for Singapore.", "grounded_in": "bank"},
+                        nums, base="Yes")
+    assert ok.value.startswith("Yes") and ok.review and "Yes" in ok.note
+    flipped, why = draft.check(sp, {"answer": "No sponsorship needed.", "grounded_in": "bank"}, nums, base="Yes")
+    assert flipped is None and "changed" in why
+    notice = forms.Field("n", "What is your current notice period?", required=True)
+    padded, why = draft.check(notice, {"answer": "Immediately, or within 3 weeks", "grounded_in": "bank"},
+                              nums, base="Immediately")
+    assert padded is None and "3" in why
+    # The prompt carries the bank answer next to its question.
+    req = draft.request(SOURCE, bank(), {"text": "", "company": "A"}, [notice], {"n": "Immediately"})
+    assert '"bank_answer": "Immediately"' in req["messages"][0]["content"]
+    # Rewording on: a reworded answer replaces the bank's words; a refused one falls back to them.
+    form = forms.Form("lever", "u", [notice, sp])
+    client = FakeClient({"n": {"answer": "I can start immediately.", "grounded_in": "bank"},
+                         "q": {"answer": "No", "grounded_in": "bank"}})
+    got, _ = packet.answer_form(form, {"url": "u", "market": "Singapore", "cv": "c.pdf"}, SOURCE, bank(), client)
+    assert got["n"].value == "I can start immediately." and got["n"].source == WRITTEN
+    assert got["q"].value == "Yes" and got["q"].source == BANK
