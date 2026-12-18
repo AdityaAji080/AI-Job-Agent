@@ -51,17 +51,18 @@ def bank_hash(bank: dict) -> str:
 
 
 def _stale(path: Path, current_bank: str) -> bool:
-    """A packet waiting on you is rebuilt once the answer bank changes."""
+    """A packet not yet approved (waiting on you or for review) is rebuilt once the
+    answer bank changes. Approved and by-hand packets keep your decisions."""
     try:
         old = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return True
-    return old.get("status") == NEEDS_YOU and old.get("bank") != current_bank
+    return old.get("status") in (NEEDS_YOU, REVIEW) and old.get("bank") != current_bank
 
 
 def candidates(rows: list[dict], current_bank: str = "") -> list[dict]:
     """Jobs to prepare: not applied or skipped, CV ready, and no packet yet (or one
-    still waiting on answers the bank may now have)."""
+    not yet approved, built from an older bank)."""
     out = []
     for r in rows:
         if (r.get("applied") or "").strip():
