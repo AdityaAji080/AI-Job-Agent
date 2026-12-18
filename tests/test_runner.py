@@ -138,5 +138,14 @@ def test_cities_with_two_names():
 
     opts = ["Thiruvananthapuram, Keralam, IND", "Trichy, Tamil Nadu, IND"]
     assert best_option(opts, "Trivandrum, Kerala, India", LOCATION) == 0
-    assert "Thiruvananthapuram" in location_searches("Trivandrum, Kerala, India")
+    assert location_searches("Trivandrum, Kerala, India")[:2] == ["Trivandrum", "Thiruvananthapuram"]
     assert same("Trivandrum, Kerala, India", "Thiruvananthapuram, Kerala, India", LOCATION)
+
+
+def test_number_answer():
+    from jobagent.apply.runner import number_answer
+    assert number_answer("3 months") == "3"
+    assert number_answer("120,000") == "120000"
+    assert number_answer("Immediately") == "0"
+    assert number_answer("Available ASAP") == "0"
+    assert number_answer("Depends on the role") is None
