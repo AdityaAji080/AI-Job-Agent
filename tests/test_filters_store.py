@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -65,17 +65,28 @@ def test_experience_and_phd_hints():
     assert "PhD required" in filters.phd_hint(text)
 
 
-def test_stale_flag_respects_future_dates():
+def test_postings_older_than_the_cutoff_are_stale_whatever_they_say():
     today = date.today()
-    old = date(today.year - 1, 1, 1).isoformat()
     b = Board("greenhouse", "x", "X")
-    stale = to_candidate(Posting("greenhouse", "x", "X", "1", "ML Engineer", "https://a/1",
-                                 posted=old, description="Join us."), b)
-    intake = to_candidate(Posting("greenhouse", "x", "X", "2", "ML Engineer", "https://a/2", posted=old,
-                                  description=f"Starts January {today.year + 1}."), b)
-    boilerplate = to_candidate(Posting("greenhouse", "x", "X", "3", "ML Engineer", "https://a/3", posted=old,
-                                       description=f"Named to the Forbes AI 50 in {today.year}. Join us."), b)
-    assert stale.looks_stale and not intake.looks_stale and boilerplate.looks_stale
+    def cand(i, days_old=None, note="", text="Join us."):
+        posted = (today - timedelta(days=days_old)).isoformat() if days_old is not None else ""
+        return to_candidate(Posting("greenhouse", "x", "X", str(i), "ML Engineer", f"https://a/{i}",
+                                    posted=posted, posted_note=note, description=text), b)
+    cutoff = config.MAX_POSTING_AGE_DAYS
+    assert cutoff == 15
+    assert not cand(1, cutoff).looks_stale and cand(2, cutoff + 1).looks_stale
+    # A future start date no longer rescues an old posting.
+    assert cand(3, 60, text=f"Starts January {today.year + 1}.").looks_stale
+    # Workday's "30+ days ago" is past the cut-off; an undated posting is left to the agent.
+    assert cand(4, note="30+ days ago").looks_stale and not cand(5).looks_stale
+
+
+@pytest.mark.parametrize("text,days", [
+    ("2026-12-03", 15), ("2026-12-03T10:00:00Z", 15), ("3 Dec 2026", 15), ("Dec 3, 2026", 15),
+    ("December 3, 2026", 15), ("2026-12-20", 0), ("", None), ("3 weeks ago", None), ("Dec 2026", None),
+])
+def test_posting_age_reads_written_dates(text, days):
+    assert filters.posting_age(text, today=date(2026, 12, 18)) == days
 
 
 def test_prefilter_and_rank():
@@ -167,9 +178,9 @@ def test_rank_alternates_fit_and_freshness(tmp_path, monkeypatch):
         posted = date.fromordinal(today - days_old).isoformat()
         return to_candidate(Posting("lever", "x", "X", str(i), title, f"https://a/{i}",
                                     location="Bengaluru", posted=posted), b)
-    # All in the recent tier (8-30 days): strong matches and fresher generic roles alternate.
-    strong = [cand(i, "Computer Vision Engineer", 20 + i) for i in range(3)]
-    generic = [cand(10 + i, "AI Engineer", 9 + i) for i in range(3)]  # fresher, no keyword match
+    # All in the recent tier (8-15 days): strong matches and fresher generic roles alternate.
+    strong = [cand(i, "Computer Vision Engineer", 12 + i) for i in range(3)]
+    generic = [cand(10 + i, "AI Engineer", 8 + i) for i in range(3)]  # fresher, no keyword match
     order = [c.title for c in rank(strong + generic)]
     assert order[:4] == ["Computer Vision Engineer", "AI Engineer", "Computer Vision Engineer", "AI Engineer"]
     assert len(order) == 6

@@ -8,6 +8,9 @@ from jobagent import config, postings, store
 from jobagent.ats import Board
 from jobagent.cv import batch
 from tests.test_agent_tools import _pool, call, setup_run
+from datetime import date as _date
+
+TODAY = _date.today().isoformat()
 
 LONG = ("You will build retrieval and evaluation pipelines for LLM agents used by insurers. "
         "Requirements: Python, PyTorch, 3+ years building production ML systems, "
@@ -27,7 +30,7 @@ def data(tmp_path, monkeypatch):
 def test_open_search_job_keeps_the_text_the_agent_read(data, monkeypatch):
     run, tools = setup_run(data, monkeypatch, n=0)
     url = "https://careers.example-insurer.com/jobs/4411"
-    res = call(tools, "add_jobs", {"jobs": [{"company": "Example Insurer", "role": "Applied AI Engineer",
+    res = call(tools, "add_jobs", {"jobs": [{"posted": TODAY, "company": "Example Insurer", "role": "Applied AI Engineer",
                                              "location": "Singapore", "url": url, "why": "x",
                                              "posting_text": LONG}]})
     assert res["added"] == 1 and "note" not in res
@@ -39,7 +42,7 @@ def test_open_search_job_keeps_the_text_the_agent_read(data, monkeypatch):
 def test_open_search_job_without_text_gets_a_note(data, monkeypatch):
     run, tools = setup_run(data, monkeypatch, n=0)
     url = "https://careers.example.com/jobs/1"
-    res = call(tools, "add_jobs", {"jobs": [{"company": "Example", "role": "ML Engineer",
+    res = call(tools, "add_jobs", {"jobs": [{"posted": TODAY, "company": "Example", "role": "ML Engineer",
                                              "location": "Singapore", "url": url, "why": "x",
                                              "posting_text": "Too short."}]})
     assert res["added"] == 1 and "No posting_text for: ML Engineer" in res["note"]

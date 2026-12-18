@@ -22,7 +22,7 @@ from . import archive, config, filters, postings, store
 from .ats import detect_board, unsupported_system
 from .ats import mycareersfuture as mcf
 from .ats.base import make_client
-from .discover import probe
+from .discover import probe, scan_careers_pages
 from .harvest import Candidate, BoardResult, crowd_reason, harvest, harvest_board, rank
 from .prompt import KICKOFF, discovery_kickoff_text
 from .prompt import system_prompt as build_system_prompt
@@ -45,6 +45,7 @@ class Run:
         self.retired: list[str] = []  # boards disabled this run for never paying off
         self.board_results: list[BoardResult] = []
         self.probed = 0
+        self.scanned = 0  # careers pages opened by scan_careers_pages
         self.harvest_text = ""  # snapshot of the harvest, taken before the model starts
         # Companies recorded recently are held back so others get the slots.
         self.cooling = store.recently_recorded(config.COMPANY_COOLDOWN_DAYS)
@@ -191,8 +192,12 @@ ADD_JOBS_SCHEMA = {
             "company": {"type": "string"},
             "role": {"type": "string", "description": "Exact job title as posted"},
             "location": {"type": "string", "description": "City, or 'Remote'"},
-            "posted": {"type": "string", "description": "Date the listing says it was posted. "
-                                                        "Empty if not stated; never guess."},
+            "posted": {"type": "string", "description":
+                       "Date the employer's own listing says it was posted or last reposted, as "
+                       "YYYY-MM-DD (resolve 'posted 3 days ago' against today). Never guess and "
+                       "never take it from an aggregator. Jobs with no date, or posted more than "
+                       f"{config.MAX_POSTING_AGE_DAYS} days ago, are refused. For a pool candidate "
+                       "the board's own date is used when it has one."},
             "deadline_or_start": {"type": "string", "description": "Labelled, e.g. 'deadline 2026-11-30' "
                                                                    "or 'starts Jan 2027'. Empty if neither."},
             "compensation": {"type": "string", "description": "Salary range if stated, else empty"},
@@ -305,6 +310,21 @@ def build_tools(run: Run):
             if not job.get("url") or not job.get("company") or not job.get("role"):
                 refused.append({"role": job.get("role"), "reason": "need company, role and url "
                                                                    "(or a valid candidate_id)"})
+                continue
+            if c and c.posted:
+                job["posted"] = c.posted  # the board's own date, not a reading of the page
+            age = filters.posting_age(job.get("posted", ""))
+            if age is None:
+                refused.append({"role": job.get("role"), "reason":
+                                "no posting date. Open the employer's own listing and pass the date "
+                                "it was posted or reposted as YYYY-MM-DD in `posted`. A job whose "
+                                "date can't be found is not recorded: skip it as 'no posting date'"})
+                continue
+            if age > config.MAX_POSTING_AGE_DAYS:
+                refused.append({"role": job.get("role"), "reason":
+                                f"posted {age} days ago ({job['posted']}); only jobs posted or reposted "
+                                f"in the last {config.MAX_POSTING_AGE_DAYS} days are recorded. Skip it "
+                                "as stale"})
                 continue
             if mcf.is_listing(job["url"]):
                 refused.append({"role": job.get("role"), "reason": mcf.NOT_A_ROUTE})
@@ -469,6 +489,20 @@ def build_tools(run: Run):
         run.probed += len(names)
         return text_result(result)
 
+    @tool("scan_careers_pages", "Open companies' own careers pages and list the job boards each one "
+          "links to or embeds (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Workday), "
+          "plus other hiring systems it uses and, when it shows no board, its links onward to the job "
+          "list. Pass the careers page URLs (up to 15) you found with WebSearch; pass a board_url it "
+          "returns to register_board. Faster and more reliable than WebFetch for this: a summarised "
+          "page loses the board address.",
+          {"type": "object", "properties": {"urls": {"type": "array", "items": {"type": "string"}}},
+           "required": ["urls"]})
+    async def scan_careers_pages_tool(args):
+        urls = [u.strip() for u in (args.get("urls") or []) if u and u.strip()][:15]
+        result = await scan_careers_pages(urls, known_keys=set(run.registry.entries))
+        run.scanned += len(urls)
+        return text_result(result)
+
     @tool("is_known", "Check whether posting URLs are already tracked or already judged.",
           {"type": "object", "properties": {"urls": {"type": "array", "items": {"type": "string"}}},
            "required": ["urls"]})
@@ -477,7 +511,8 @@ def build_tools(run: Run):
         return text_result({u: bool(store.key_aliases(store.job_key(u)) & known)
                             for u in args.get("urls") or []})
 
-    return [get_candidates, get_posting, add_jobs, skip_candidates, register_board, find_boards, is_known]
+    return [get_candidates, get_posting, add_jobs, skip_candidates, register_board, find_boards,
+            scan_careers_pages_tool, is_known]
 
 
 def harvest_summary(run: Run) -> str:
@@ -496,8 +531,8 @@ def harvest_summary(run: Run) -> str:
                 continue
             lines.append(f"- Dropped from {r.board.company or r.board.slug}: {n} ({reason}).")
     if stale:
-        lines.append(f"- Dropped as stale (posted over {config.STALE_DAYS} days ago on the employer's "
-                     f"own board, no current or future date named): {stale}.")
+        lines.append(f"- Dropped as stale (posted or reposted over {config.MAX_POSTING_AGE_DAYS} days "
+                     f"ago on the employer's own board): {stale}.")
     if run.held_back:
         lines.append(f"- Held back (a job recorded in the last {config.COMPANY_COOLDOWN_DAYS} days): "
                      f"{sum(run.held_back.values())} candidates from "
@@ -557,6 +592,7 @@ def append_run_row(row: dict) -> None:
 
 def log_run(run: Run, results: list[ResultMessage], final_text: str) -> None:
     """One runs.csv row for the whole run; cost and turns add up both sessions."""
+    discovery = results[1] if len(results) > 1 else None
     results = [r for r in results if r]
     cost = sum(r.total_cost_usd or 0 for r in results)
     row = {
@@ -573,6 +609,8 @@ def log_run(run: Run, results: list[ResultMessage], final_text: str) -> None:
         "turns": sum(r.num_turns or 0 for r in results) if results else "",
         "outcome": " + ".join(r.subtype for r in results) if results else "no result",
         "summary": " ".join(final_text.split())[:500],
+        "discovery_cost_usd": f"{discovery.total_cost_usd or 0:.2f}" if discovery else "",
+        "pages_scanned": run.scanned,
     }
     append_run_row(row)
 
@@ -589,7 +627,7 @@ def log_run(run: Run, results: list[ResultMessage], final_text: str) -> None:
             left = run.market_counts()
             f.write("Left undecided for later runs: " + (", ".join(
                 f"{m} {left[m]}" for m in filters.MARKET_ORDER if left.get(m)) or "none") + "\n\n")
-            f.write(f"Companies probed for boards: {run.probed}.\n\n")
+            f.write(f"Companies probed for boards: {run.probed}. Careers pages scanned: {run.scanned}.\n\n")
             if final_text:
                 f.write("### Agent summary\n\n" + final_text + "\n")
 
@@ -649,7 +687,7 @@ async def main() -> int:
     server = create_sdk_mcp_server(name="jobs", version="2.0.0", tools=build_tools(run))
     tool_names = [f"mcp__jobs__{n}" for n in ("get_candidates", "get_posting", "add_jobs",
                                               "skip_candidates", "register_board", "find_boards",
-                                              "is_known")]
+                                              "scan_careers_pages", "is_known")]
     options = ClaudeAgentOptions(
         system_prompt=system_prompt,
         mcp_servers={"jobs": server},
@@ -669,10 +707,10 @@ async def main() -> int:
         text, result = await _session(kickoff, replace(options, max_budget_usd=judging_budget))
         final_text, results = text, [result]
         spent = (result.total_cost_usd or 0) if result else judging_budget
-        left = config.MAX_BUDGET_USD - spent
-        if config.DISCOVERY_RESERVE > 0 and left >= config.DISCOVERY_MIN_USD:
-            print(f"\n--- Discovery session (${left:.2f} left) ---", flush=True)
-            text, result = await _session(discovery_kickoff(run), replace(options, max_budget_usd=left))
+        left = discovery_budget(spent)
+        if left >= config.DISCOVERY_MIN_USD:
+            print(f"\n--- Discovery session (${left:.2f}) ---", flush=True)
+            text, result = await _session(discovery_kickoff(run, left), replace(options, max_budget_usd=left))
             results.append(result)
             if text:
                 final_text = f"{final_text}\n\nDiscovery session: {text}"
@@ -680,6 +718,13 @@ async def main() -> int:
         registry.save()
         log_run(run, results, final_text)
     return 0
+
+
+def discovery_budget(judging_spent: float) -> float:
+    """The discovery session's budget: what judging left of MAX_BUDGET_USD (when a reserve is
+    kept), plus DISCOVERY_EXTRA_USD on top. Under DISCOVERY_MIN_USD, no session runs."""
+    left = max(0.0, config.MAX_BUDGET_USD - judging_spent) if config.DISCOVERY_RESERVE > 0 else 0.0
+    return round(left + max(0.0, config.DISCOVERY_EXTRA_USD), 2)
 
 
 # Result subtypes that mean a session ran out of budget or turns, not that it broke.
@@ -711,7 +756,7 @@ async def _session(prompt: str, options: ClaudeAgentOptions) -> tuple[str, Resul
     return final_text, result
 
 
-def discovery_kickoff(run: Run) -> str:
+def discovery_kickoff(run: Run, budget: float = 0.0) -> str:
     """Start of the discovery session: what the judging session left behind."""
     markets = Counter()
     for e in run.registry.active():
@@ -721,7 +766,13 @@ def discovery_kickoff(run: Run) -> str:
         recorded=run.recorded, registered=", ".join(run.registered) or "none",
         registry_markets=", ".join(f"{m} {markets[m]}" for m in filters.MARKET_ORDER + ["no open candidates"]
                                    if markets.get(m)) or "unknown",
-        board_counts=dict(markets))
+        board_counts=dict(markets), budget=budget,
+        recent_employers=list(store.recent_employer_names(RECENT_EMPLOYER_DAYS)),
+        recent_days=RECENT_EMPLOYER_DAYS)
+
+
+# Employers recorded this recently are listed in the discovery kickoff so it looks elsewhere.
+RECENT_EMPLOYER_DAYS = 60
 
 
 if __name__ == "__main__":
