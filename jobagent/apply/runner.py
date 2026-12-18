@@ -63,6 +63,7 @@ class RunResult:
     problems: list[str] = field(default_factory=list)
     fields: list[FieldResult] = field(default_factory=list)
     screenshot: str = ""
+    pressed_submit: bool = False    # Submit was pressed: it may have gone through unconfirmed
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -686,9 +687,15 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
         res.problems.append(f"couldn't press Submit ({type(e).__name__})")
         res.status = STOPPED
         return _hand_over(page, form, res, wait_for_you, log)
+    res.pressed_submit = True
     deadline = time.time() + 40
     while time.time() < deadline:
-        page.wait_for_timeout(1000)
+        try:
+            page.wait_for_timeout(1000)
+        except Exception:  # noqa: BLE001  (the window was closed)
+            res.problems.append("the window closed before a confirmation showed")
+            res.status = STOPPED
+            return res
         if form.confirmed():
             res.status = SUBMITTED
             return res
@@ -729,6 +736,11 @@ def record(p: dict, res: RunResult) -> None:
     (out / f"{res.id}.json").write_text(json.dumps(res.to_dict(), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     p["run"] = {"status": res.status, "at": res.at, "submit": res.submit, "problems": res.problems,
                 "screenshot": res.screenshot}
+    if res.pressed_submit and res.status != SUBMITTED and "captcha after submit" not in res.problems:
+        # It may have gone through without the runner seeing it: never send it a second time.
+        p["status"] = "by_hand"
+        p["problems"] = [*(p.get("problems") or []),
+                         "Submit was pressed but no confirmation was seen: check your email before applying again"]
     if res.status == SUBMITTED:
         p["status"] = SUBMITTED
         p["submitted_at"] = res.at

@@ -32,7 +32,8 @@ $cli = @("-m", "jobagent.apply", "run", "--show", "--wait", $WaitMinutes, "--max
 if ($Submit) { $cli += "--submit" }
 foreach ($j in $Job) { $cli += @("--job", $j) }
 Push-Location $code
-try { & $py @cli | Tee-Object -FilePath $log -Append } finally { Pop-Location }
+# 2>&1: errors go to the log too
+try { & $py @cli 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log -Append } finally { Pop-Location }
 
 git -C $data add data/runs data/packets data/jobs.csv
 if (Test-Path (Join-Path $data "data\learned_answers.json")) { git -C $data add data/learned_answers.json }
