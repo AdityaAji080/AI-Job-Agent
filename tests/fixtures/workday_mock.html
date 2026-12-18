@@ -12,17 +12,20 @@ const save = () => sessionStorage.setItem("wd", JSON.stringify(S));
 const STEPS = ["Create Account/Sign In", "Autofill with Resume", "My Information", "My Experience", "Application Questions", "Voluntary Disclosures", "Review"];
 const PAGES = {
   "My Information": [
-    {id:"source", label:"How Did You Hear About Us?", type:"prompt", req:true, options:["Company Careers Page","LinkedIn","Referral"]},
-    {id:"previousWorker", label:"Have you previously worked for Acme?", type:"radio", req:true, options:["Yes","No"]},
-    {id:"country", label:"Country", type:"listbox", req:true, options:["Canada","India","Singapore"]},
-    {id:"legalNameSection_firstName", label:"First Name", type:"text", req:true},
-    {id:"legalNameSection_lastName", label:"Last Name", type:"text", req:true},
-    {id:"addressSection_addressLine1", label:"Address Line 1", type:"text", req:true},
-    {id:"addressSection_city", label:"City", type:"text", req:true},
-    {id:"addressSection_postalCode", label:"Postal Code", type:"text", req:true},
-    {id:"phone-device-type", label:"Phone Device Type", type:"listbox", req:true, options:["Home","Mobile","Work"]},
-    {id:"country-phone-code", label:"Country Phone Code", type:"prompt", req:true, options:["Canada (+1)","India (+91)","Singapore (+65)"]},
-    {id:"phone-number", label:"Phone Number", type:"text", req:true},
+    {id:"source", label:"How Did You Hear About Us?", type:"listbox", req:true, options:["Career Site: Acme Careers (Canada)","Career Site: Acme Careers (India)","Job Board: Indeed","Social Network: Linkedin"]},
+    {id:"candidateIsPreviousWorker", label:"Have you worked for Acme Group before, as an employee or contractor?", type:"radio", req:true, options:["Yes","No"]},
+    {id:"country", label:"Country", type:"listbox", req:true, options:["Canada","India","Singapore"], prefill:"India"},
+    {id:"legalName--firstName", label:"Given Name(s)", canada:"First Name", type:"text", req:true},
+    {id:"legalName--middleName", label:"Middle Name", type:"text", req:false, prefill:"YA"},
+    {id:"legalName--lastName", label:"Family Name", canada:"Last Name", type:"text", req:true},
+    {id:"addressLine1", label:"Address Line 1", type:"text", req:true},
+    {id:"city", label:"City", type:"text", req:true},
+    {id:"countryRegion", label:"Province or Territory", type:"listbox", req:true, options:["Alberta","Nova Scotia","Ontario"], onlyCanada:true},
+    {id:"postalCode", label:"Postal Code", type:"text", req:true},
+    {id:"phoneType", label:"Phone Device Type", type:"listbox", req:true, options:["Business Primary","Business Secondary","Personal Primary","Personal Secondary"]},
+    {id:"countryPhoneCode", label:"Country Phone Code", type:"prompt", req:true, options:["Canada (+1)","India (+91)","Singapore (+65)"]},
+    {id:"phoneNumber", label:"Phone Number", type:"text", req:true},
+    {id:"extension", label:"Phone Extension", type:"text", req:false},
   ],
   "My Experience": [
     {id:"resume", label:"Resume/CV", type:"file", req:true},
@@ -60,7 +63,12 @@ function field(q){
 }
 function questions(name){
   const out = [];
-  for (const q of PAGES[name]) { out.push(q); if (q.followup && S.answers[q.id]===q.followup.when) out.push(q.followup); }
+  const canada = (S.answers.country ?? "India") === "Canada";
+  for (let q of PAGES[name]) {
+    if (q.onlyCanada && !canada) continue;
+    if (q.canada && canada) q = {...q, label: q.canada};
+    out.push(q); if (q.followup && S.answers[q.id]===q.followup.when) out.push(q.followup);
+  }
   return out;
 }
 function render(){
@@ -131,7 +139,9 @@ function render(){
     if (q.type==="listbox") box.querySelector("button").onclick = () => {
       const ul = el(`<ul role="listbox">${["Select One",...q.options].map(o=>`<li role="option">${o}</li>`).join("")}</ul>`);
       document.body.appendChild(ul);
-      ul.querySelectorAll("li").forEach(li => li.onclick = () => { if (li.textContent!=="Select One") S.answers[q.id] = li.textContent; ul.remove(); render(); });
+      ul.querySelectorAll("li").forEach(li => li.onclick = () => { if (li.textContent!=="Select One") S.answers[q.id] = li.textContent;
+        if (q.id==="country") S.answers.countryPhoneCode = {Canada:"Canada (+1)", India:"India (+91)", Singapore:"Singapore (+65)"}[li.textContent];
+        ul.remove(); render(); });
       const close = ev => { if (ev.key==="Escape") { ul.remove(); document.removeEventListener("keydown", close); } };
       document.addEventListener("keydown", close);
     };
