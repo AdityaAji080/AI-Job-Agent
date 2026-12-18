@@ -288,6 +288,14 @@ class Page:
         if c is None:
             return "field not found on the page"
         values = [str(v) for v in value] if isinstance(value, list) else [str(value)]
+        if re.search(r"linked\s*in", f.get("label", ""), re.I) and not f.get("required"):
+            # An optional LinkedIn question can be a "connect your LinkedIn" box: never click
+            # it (it opens LinkedIn's sign-in); type the profile only where there's a plain box.
+            box = c.locator("input[type=text], input[type=url], input:not([type])")
+            if not box.count() or not box.first.is_editable():
+                return "optional LinkedIn box with nowhere to type: left alone"
+            box.first.fill(values[0])
+            return ""
         if kind == FILE:
             inp = c.locator("input[type=file]")
             if not inp.count():
@@ -633,6 +641,7 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
     if not _open(page, p):
         res.problems.append("the form didn't load")
         return res
+    page.set_default_timeout(10000)     # a field that won't take an answer costs 10 s, not 30
     form = Page(page, p.get("portal", ""))
     fields = [f for f in p.get("fields") or [] if wanted_value(f) is not None]
     for f in fields:
@@ -751,7 +760,13 @@ def record(p: dict, res: RunResult) -> None:
     (out / f"{res.id}.json").write_text(json.dumps(res.to_dict(), indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     p["run"] = {"status": res.status, "at": res.at, "submit": res.submit, "problems": res.problems,
                 "screenshot": res.screenshot}
-    if res.pressed_submit and res.status != SUBMITTED and "captcha after submit" not in res.problems:
+    path = packets_dir() / f"{res.id}.json"
+    try:
+        if json.loads(path.read_text(encoding="utf-8")).get("status") == SUBMITTED:
+            p["status"] = SUBMITTED     # marked sent meanwhile (by you, or another run): keep it
+    except Exception:  # noqa: BLE001
+        pass
+    if res.pressed_submit and res.status != SUBMITTED and p.get("status") != SUBMITTED:
         # It may have gone through without the runner seeing it: never send it a second time.
         p["status"] = "by_hand"
         p["problems"] = [*(p.get("problems") or []),
@@ -761,7 +776,7 @@ def record(p: dict, res: RunResult) -> None:
         p["submitted_at"] = res.at
         from .. import tracker
         tracker.apply_marks([{"id": res.id, "applied": "yes"}])
-    (packets_dir() / f"{res.id}.json").write_text(json.dumps(p, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(p, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def _browser(pw, headless: bool, profile_dir: Path | None, log=print):
