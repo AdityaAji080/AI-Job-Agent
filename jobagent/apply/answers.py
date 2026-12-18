@@ -115,6 +115,17 @@ def _bank(bank: dict, *path):
     return node
 
 
+def _by_market(value, market: str):
+    """A bank value given per market ({Singapore: ..., India: ..., default: ...}) or as one value."""
+    if isinstance(value, dict):
+        return value.get(market, value.get("default"))
+    return value
+
+
+def _loc(ctx: dict, key: str):
+    return _by_market(_bank(ctx["bank"], "location", key), ctx["market"])
+
+
 def _url(v: str) -> str:
     v = (v or "").strip()
     return v if not v or v.startswith("http") else "https://" + v
@@ -210,9 +221,7 @@ def _rules() -> list[Rule]:
         (R(r"sponsor|authori[sz]ed to work|eligible to work|legally|right to work|work permit|work(ing)? (status|rights)|visa"), auth),
         (R(r"notice period"), bank("availability", "notice_period")),
         (R(r"start date|earliest.*start|when can you start|available to start"), bank("availability", "start_date")),
-        (R(r"relocat"), lambda f, ctx: _fit(f, (_bank(ctx["bank"], "relocation", ctx["market"])
-                                               if isinstance(_bank(ctx["bank"], "relocation"), dict)
-                                               else _bank(ctx["bank"], "relocation")), BANK)),
+        (R(r"relocat"), lambda f, ctx: _fit(f, _by_market(_bank(ctx["bank"], "relocation"), ctx["market"]), BANK)),
         (R(r"how did you (hear|find)|where did you (hear|find)|referr?al source|^source$"), bank("how_heard")),
         (R(r"current(ly)? (company|employer)|^org$"), bank("current_employer")),
         (R(r"(current|base) salary(?! currency)"), bank("current_salary", review=True)),
@@ -235,7 +244,7 @@ def _rules() -> list[Rule]:
         (R(r"indigenous|aboriginal|first nations"), eeo("indigenous")),
         (R(r"privacy|data (processing|protection)|i (agree|acknowledge)|\bterms\b"), bank("consents", "privacy_policy", review=True)),
         (R(r"^(current )?location$|where are you (currently )?(based|located)|city of residence|permanently reside|currently reside"),
-         lambda f, ctx: _fit(f, _bank(ctx["bank"], "location", "city") if f.kind != SELECT else _bank(ctx["bank"], "location", "country") or _bank(ctx["bank"], "location", "city"), BANK)),
+         lambda f, ctx: _fit(f, _loc(ctx, "city") if f.kind != SELECT else _loc(ctx, "country") or _loc(ctx, "city"), BANK)),
     ]
 
 
@@ -249,7 +258,7 @@ def answer_by_rule(f: Field, ctx: dict) -> Answer | Missing | None:
     ctx: {"bank", "source" (cv_source.yaml), "market", "cv", "letter"}
     """
     if f.kind == LOCATION and not re.search(r"reside|based|located|city", f.label, re.I):
-        return _fit(f, _bank(ctx["bank"], "location", "city"), BANK)
+        return _fit(f, _loc(ctx, "city"), BANK)
     if f.kind == FILE and not re.search(r"resume|\bcv\b|cover", f.label, re.I):
         return Missing("asks for an extra file") if f.required else Answer("", SKIP, note="optional upload left out")
     for rx, handler in RULES:

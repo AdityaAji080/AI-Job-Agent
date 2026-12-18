@@ -264,3 +264,14 @@ def test_candidates_and_bank_refresh(home):
                              {}, [], "h1"))
     assert packet.candidates(rows, "h1") == []                             # waiting on you, bank unchanged
     assert [r["company"] for r in packet.candidates(rows, "h2")] == ["Ready"]  # bank changed: rebuild
+
+
+def test_location_by_market():
+    b = bank(location={"city": {"Singapore": "Singapore", "Canada": "Canada", "default": "Singapore"},
+                       "country": {"Canada": "Canada", "default": "Singapore"}})
+    loc = forms.Field("location", "Location", kind=forms.LOCATION, required=True)
+    assert answers.answer_by_rule(loc, ctx("Canada", bank=b)).value == "Canada"
+    assert answers.answer_by_rule(loc, ctx("United States", bank=b)).value == "Singapore"
+    where = forms.Field("w", "Where are you currently based?", kind=forms.SELECT,
+                        options=["Canada", "Singapore", "Other"], required=True)
+    assert answers.answer_by_rule(where, ctx("Canada", bank=b)).value == "Canada"
