@@ -63,9 +63,9 @@ if ($Schedule) {
   $trigger = New-ScheduledTaskTrigger -Daily -At $At
   $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2)
   $principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive
-  Register-ScheduledTask -TaskName "Job agent: apply" -Action $action -Trigger $trigger -Settings $settings `
+  Register-ScheduledTask -TaskName "Job agent - apply" -Action $action -Trigger $trigger -Settings $settings `
     -Principal $principal -Force | Out-Null
-  Write-Host "Scheduled task 'Job agent: apply' runs daily at $At while you're logged on."
+  Write-Host "Scheduled task 'Job agent - apply' runs daily at $At while you're logged on."
 }
 Write-Host "Done. Try a dry run (nothing is sent):"
 Write-Host "  powershell -ExecutionPolicy Bypass -File `"$root\code\runner\run-applications.ps1`""
