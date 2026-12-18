@@ -115,9 +115,13 @@ def answer_form(form: Form, job: dict, source: dict, bank: dict, client=None) ->
            str(job.get("cover_letter", "")).endswith(".pdf") else ""}
     answers: dict[str, Answer | tuple] = {}
     rest: list[Field] = []
+    bases: dict[str, Answer] = {}
     for f in form.fields:
         a = answer_by_rule(f, ctx)
-        if isinstance(a, Missing):
+        if isinstance(a, Answer) and a.base and client is not None:
+            bases[f.key] = a          # reworded by the model; kept as is if that fails
+            rest.append(f)
+        elif isinstance(a, Missing):
             answers[f.key] = (None, a.reason) if f.required else Answer("", SKIP, note=a.reason)
         elif a is not None:
             answers[f.key] = a
@@ -138,9 +142,13 @@ def answer_form(form: Form, job: dict, source: dict, bank: dict, client=None) ->
             saved = postings.load(job["url"]) or {"text": ""}
             posting = {"url": job["url"], "company": job.get("company", ""), "role": job.get("role", ""),
                        "market": job.get("market", ""), "text": saved["text"]}
-            drafted, usage = draft.answer(client, source, bank, posting, rest)
+            drafted, usage = draft.answer(client, source, bank, posting, rest,
+                                          {k: str(a.value) for k, a in bases.items()})
             for f in rest:
                 got = drafted.get(f.key)
+                if f.key in bases and not (isinstance(got, tuple) and isinstance(got[0], Answer)):
+                    answers[f.key] = bases[f.key]     # the bank's own words
+                    continue
                 if isinstance(got, tuple) and got[0] is not None:
                     got = got[0]
                 elif isinstance(got, tuple):
