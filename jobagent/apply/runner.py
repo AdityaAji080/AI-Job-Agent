@@ -117,10 +117,15 @@ def read_queue(only: list[str] | None = None) -> list[dict]:
             continue
         if only and p.get("id") not in only:
             continue
-        if p.get("portal") != workday.PORTAL or p.get("status") != "by_hand" or p.get("fields"):
+        if p.get("status") != "by_hand" or p.get("fields") or not workday.is_workday(p.get("url", "")):
             continue
-        if workday.NOT_READ not in (p.get("problems") or []):
+        problems = p.get("problems") or []
+        older = p.get("portal") != workday.PORTAL and any(str(x).startswith("portal not covered") for x in problems)
+        if workday.NOT_READ not in problems and not older:
             continue
+        if older:       # made before Workday was covered: read it without waiting for the packet update
+            p["portal"], p["apply_url"] = workday.PORTAL, workday.job_url(p["url"])
+            p["problems"] = [workday.NOT_READ]
         out.append(p)
     return out
 
