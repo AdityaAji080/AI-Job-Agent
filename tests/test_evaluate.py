@@ -6,7 +6,7 @@ import pytest
 
 from jobagent import config, postings, store
 from jobagent.cv import evaluate, llm
-from tests.test_tailor import READY, REVISE, SOURCE, good_cv, json_reply
+from tests.test_tailor import REVISE, SOURCE, good_cv, json_reply
 
 needs_latex = pytest.mark.skipif(not shutil.which("pdflatex"), reason="pdflatex not installed")
 
