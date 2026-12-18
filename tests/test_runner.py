@@ -94,3 +94,13 @@ def test_location_searches_narrow_down():
     assert location_searches("Kingston, Ontario, Canada") == [
         "Kingston", "Kingston, Ontario", "Kingston, Ontario, Canada", "Kingston Canada"]
     assert location_searches("Singapore") == ["Singapore"]
+
+
+def test_best_option_reads_country_codes_and_local_spellings():
+    from jobagent.apply.forms import LOCATION
+    from jobagent.apply.runner import best_option
+
+    opts = ["Pune, Maharashtra, IND", "Kochi, Ernakulam, Keralam, IND"]
+    assert best_option(opts, "Kochi, Kerala, India", LOCATION) == 1
+    assert best_option(["Kingston, ON, CAN"], "Kingston, Ontario, Canada", LOCATION) == 0
+    assert best_option(["Kingston, Surrey, GBR"], "Kingston, Ontario, Canada", LOCATION) is None

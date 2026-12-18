@@ -17,7 +17,7 @@ import yaml
 
 from ..cv import content, llm
 from .answers import ESTIMATE, WRITTEN, Answer, is_salary
-from .forms import BOOLEAN, MULTI, SELECT, Field
+from .forms import BOOLEAN, MULTI, SELECT, TEXT, Field
 
 MODEL = llm.REVIEW_MODEL
 MAX_TOKENS = 6000
@@ -103,6 +103,8 @@ def _bank_for_model(bank: dict) -> dict:
     return {k: v for k, v in (bank or {}).items() if k not in ("self_identification", "learned")}
 
 
+TEXT_CHARS = 250      # a one-line box: Greenhouse's take 255 characters
+
 _YES_NO = re.compile(r"^\W*(yes|no)\b", re.I)
 
 
@@ -121,6 +123,8 @@ def check(f: Field, item: dict, allowed_numbers: set[str], base: str = "") -> tu
         extra = sorted(content.numbers(value) - allowed_numbers)
         if extra:
             return None, f"numbers not in the CV source or answer bank: {', '.join(extra)}"
+        if f.kind == TEXT and len(value) > TEXT_CHARS:
+            return None, f"answer runs {len(value)} characters; a one-line box takes {TEXT_CHARS}"
         if len(value.split()) > max(40, 3 * len(base.split())):
             return None, "rewording runs much longer than the bank answer"
         return Answer(value, WRITTEN, True, f"from your bank answer: {base}"), ""
@@ -141,6 +145,8 @@ def check(f: Field, item: dict, allowed_numbers: set[str], base: str = "") -> tu
         if not is_salary(f):
             return None, "only salary questions may be estimated"
         return Answer(value, ESTIMATE, True, note or "estimate"), ""
+    if f.kind == TEXT and len(value) > TEXT_CHARS:
+        return None, f"answer runs {len(value)} characters; a one-line box takes {TEXT_CHARS}"
     if f.kind not in (SELECT, BOOLEAN):
         if len(value.split()) > ANSWER_WORDS * 1.2:
             return None, f"answer runs {len(value.split())} words"
