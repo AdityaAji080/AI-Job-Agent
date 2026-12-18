@@ -163,3 +163,31 @@ def test_packets_for_page_and_approvals(data):
     h = tracker.packets_for_page()[0]["hash"]
     tracker.apply_approvals([{"id": ids["Acme"], "decision": "by_hand", "packet_hash": h}])
     assert json.loads((pdir / f"{ids['Acme']}.json").read_text())["status"] == "by_hand"
+
+
+def test_page_answers_are_learned_for_the_same_question(data):
+    from jobagent.apply import answers, forms
+    ids = add("Acme")
+    pdir = data / "data" / "packets"
+    pdir.mkdir()
+    fields = [{"key": "q1", "label": "Have you used Tailscale before?", "kind": "select", "required": True,
+               "options": ["Yes", "No"], "answer": None},
+              {"key": "q2", "label": "Location", "kind": "text", "required": True, "options": [],
+               "answer": {"value": "Singapore", "source": "bank", "review": False, "note": ""}},
+              {"key": "q3", "label": "Why Acme?", "kind": "long_text", "required": True, "options": [],
+               "answer": {"value": "Because", "source": "written", "review": True, "note": ""}}]
+    (pdir / f"{ids['Acme']}.json").write_text(json.dumps({"id": ids["Acme"], "company": "Acme", "status": "needs_you",
+                                                          "open": [], "fields": fields}))
+    h = tracker.packets_for_page()[0]["hash"]
+    tracker.apply_approvals([{"id": ids["Acme"], "decision": "approve", "packet_hash": h, "at": "2026-12-18",
+                              "answers": {"q1": "No", "q2": "Bedford", "q3": "Because I like it"}}])
+    learned = json.loads((data / "data" / "learned_answers.json").read_text())
+    assert list(learned) == ["have you used tailscale before"]   # not the bank's or a per-job answer
+    bank = answers.load_bank(data / "profile" / "answers.yaml", data / "data" / "learned_answers.json")
+    ctx = {"bank": bank, "source": {}, "market": "Canada", "cv": "", "letter": ""}
+    f = forms.Field("x", "Have you used Tailscale before?", kind=forms.SELECT, required=True, options=["Yes", "No"])
+    a = answers.answer_by_rule(f, ctx)
+    assert a.value == "No" and a.source == "you" and a.review and "Acme" in a.note
+    # An option the new form doesn't offer is not forced in.
+    f = forms.Field("x", "Have you used Tailscale before?", kind=forms.SELECT, required=True, options=["Daily", "Never"])
+    assert answers.answer_by_rule(f, ctx) is None
