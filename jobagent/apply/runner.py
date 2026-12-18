@@ -139,6 +139,7 @@ class Page:
     def __init__(self, page, portal: str):
         self.page = page
         self.portal = portal
+        self.entered: dict[str, str] = {}   # field key -> what was typed instead (a date for "Immediately")
 
     # ------------------------------------------------------------ finding
 
@@ -214,8 +215,12 @@ class Page:
             else:
                 sel.first.select_option(label=values[0])
             return ""
-        combo = c.locator("input[role=combobox], input.select__input, input[aria-autocomplete=list]")
-        if combo.count():
+        if kind in (TEXT, LONG_TEXT):
+            tel = c.locator("input[type=tel]")
+            if tel.count():
+                return self._phone(c, tel.first, values[0])
+        combo = c.locator("input[role=combobox], input.select__input, input[aria-autocomplete=list], input.location-input")
+        if combo.count() and kind not in (TEXT, LONG_TEXT):
             return self._combobox(combo.first, values, kind)
         pressed = c.locator("button[aria-pressed], button[data-option]")
         if pressed.count() and kind in (BOOLEAN, SELECT, MULTI):
@@ -227,11 +232,41 @@ class Page:
         if not box.count():
             return "no input in the field"
         el = box.first
-        if "date" in (el.get_attribute("class") or "") and not re.match(r"\d", values[0]):
-            return "date field: the answer isn't a date"
-        el.fill(values[0])
+        text = values[0]
+        if "date" in (el.get_attribute("class") or "") + (el.get_attribute("type") or "") and not re.match(r"\d", text):
+            if not re.search(r"immediate|asap|as soon|now|today", text, re.I):
+                return "date field: the answer isn't a date"
+            text = datetime.now().strftime("%Y-%m-%d" if el.get_attribute("type") == "date" else "%m/%d/%Y")
+            self.entered[f["key"]] = text
+        if (el.get_attribute("type") or "") == "number":
+            m = re.search(r"\d[\d,]*(\.\d+)?", text)
+            if not m:
+                return "number field: the answer has no number"
+            text = m.group(0).replace(",", "")
+            self.entered[f["key"]] = text
+        limit = el.get_attribute("maxlength")
+        if limit and limit.isdigit() and len(text) > int(limit):
+            return f"answer is {len(text)} characters; the field takes {limit}"
+        el.fill(text)
+        if "date" in (el.get_attribute("class") or ""):
+            self.page.keyboard.press("Escape")
         if kind == LOCATION:
             self.page.keyboard.press("Escape")
+        return ""
+
+    COUNTRY_BY_CODE = {"+1": "Canada", "+65": "Singapore", "+91": "India", "+44": "United Kingdom"}
+
+    def _phone(self, c, tel, number: str) -> str:
+        """Phone with a country picker (Greenhouse): pick the country from the number's code."""
+        country = c.locator("input#country, input[id$='country'][role=combobox]")
+        if country.count():
+            code = next((k for k in sorted(self.COUNTRY_BY_CODE, key=len, reverse=True) if number.startswith(k)), "")
+            if not code:
+                return "phone: can't tell the country from the number"
+            note = self._combobox(country.first, [self.COUNTRY_BY_CODE[code]], SELECT)
+            if note:
+                return "phone country: " + note
+        tel.fill(number)
         return ""
 
     def _click_options(self, c, values: list[str]) -> str:
@@ -267,7 +302,8 @@ class Page:
         page = self.page
         for v in values:
             el.click()
-            el.fill("")
+            if kind != MULTI:
+                el.fill("")     # in a multi-select, clearing would remove the last choice
             typed = v.split(",")[0] if kind == LOCATION else v
             el.type(typed, delay=40)
             want = re.compile(r"^\s*" + re.escape(v) + r"\s*$", re.I)
@@ -276,7 +312,7 @@ class Page:
             pick = None
             while time.time() < deadline:
                 page.wait_for_timeout(300)
-                opts = page.locator("[role=option], [class*='select__option']")
+                opts = page.locator("[role=option], [class*='select__option'], .dropdown-results > div")
                 exact = opts.filter(has_text=want)
                 if exact.count():
                     pick = exact.first
@@ -314,7 +350,7 @@ class Page:
             return kind === 'multi_select' ? got : (got[0] || '');
           }
           const chips = c.querySelectorAll("[class*='single-value'], [class*='multi-value__label']");
-          if (chips.length) {
+          if (chips.length && kind !== 'text' && kind !== 'long_text') {
             const got = Array.from(chips).map(txt);
             return kind === 'multi_select' ? got : got[0];
           }
@@ -332,6 +368,8 @@ class Page:
             });
             return kind === 'multi_select' ? got : got[0];
           }
+          const tel = c.querySelector('input[type=tel]');
+          if (tel && (kind === 'text' || kind === 'long_text')) return tel.value;
           const box = c.querySelector('textarea, input:not([type=hidden]):not([type=file]):not([type=radio]):not([type=checkbox])');
           return box ? box.value : '';
         }""", kind)
@@ -450,14 +488,17 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
             r.got = form.read(f)
         except Exception as e:  # noqa: BLE001
             r.got, r.note = "", r.note or f"couldn't read back: {type(e).__name__}"
-        r.ok = not r.note and same(r.wanted, r.got, f.get("kind", TEXT))
+        r.ok = not r.note and same(form.entered.get(f["key"], r.wanted), r.got, f.get("kind", TEXT))
+        if f["key"] in form.entered and r.ok:
+            r.note = f"typed {form.entered[f['key']]!r} for {r.wanted!r}"
         if not r.ok and not f.get("required"):
             r.note = (r.note + "; " if r.note else "") + "optional: left as the page has it"
     bad = [r for f, r in zip(fields, res.fields) if not r.ok and f.get("required")]
     if bad:
         res.problems.append(f"{len(bad)} field(s) didn't read back as approved: "
                             + "; ".join(r.label[:60] for r in bad[:6]))
-    extra = unknown_required(page, p.get("fields") or [])
+    extra = [e for e in unknown_required(page, p.get("fields") or [])
+             if not (_norm(e) == "country" and page.locator("fieldset.phone-input").count())]
     if extra:
         res.problems.append("required questions not in the packet: " + "; ".join(e[:60] for e in extra[:5]))
     shots.mkdir(parents=True, exist_ok=True)

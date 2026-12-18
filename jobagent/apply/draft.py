@@ -45,7 +45,8 @@ multi-select, list the chosen options in `choices`.
 - Yes/no questions about legal status, sponsorship, background, convictions or contracts: \
 answer only if the answer bank states it; otherwise leave it empty.
 - Free-text questions ("Why this company?", "Tell us about a project"): first person, plain, \
-specific to this job, at most {words} words unless the question asks for less. Use the CV \
+specific to this job, at most {words} words unless the question asks for less; a question \
+of type "text" (a one-line box) takes at most 250 characters. Use the CV \
 source's own facts and numbers only.
 - Salary expectation: when the posting states a range, give a figure inside it, near the \
 middle; otherwise a reasonable figure for this role, level and city in the local currency \
