@@ -231,58 +231,70 @@ DEGREES = [(r"doctor|ph\.?d", r"doctor"), (r"master|m\.?sc|mba|meng", r"master")
            (r"bachelor|b\.?sc|b\.?eng|undergrad", r"bachelor"), (r"associate|college diploma", r"associate")]
 
 
-def _bank_school(ctx: dict, school_name: str, suffix: str) -> dict | None:
-    """The bank's education entry for a Workday education block: by the school Workday
-    filled in, else by the block's place (#2 is the second school)."""
-    from .answers import _bank
-    schools = list(_bank(ctx["bank"], "education", "schools") or [])
-    name = str(school_name or "").lower()
-    for sch in schools:
-        words = sch.get("school") or []
-        for w in (words if isinstance(words, list) else [words]):
-            w = str(w).lower()
-            if w and (w in name or (len(w) <= 5 and re.search(rf"\b{re.escape(w)}\b", name))):
-                return sch
-    i = int(suffix[1:]) - 1 if suffix else 0
-    return schools[i] if 0 <= i < len(schools) else None
+MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"))}
+
+
+def cv_dates(text: str) -> tuple[str, str, bool]:
+    """("04/2022", "05/2024", False) from "April 2022 – May 2024"; the last item is True
+    for a job still held ("... – Present")."""
+    found = re.findall(r"([A-Za-z]{3,})\.?\s+(\d{4})|(\b\d{4}\b)", str(text))
+    out = []
+    for mon, year, bare in found:
+        if mon and mon[:3].lower() in MONTHS:
+            out.append(f"{MONTHS[mon[:3].lower()]:02d}/{year}")
+        elif bare:
+            out.append(f"01/{bare}")
+    current = bool(re.search(r"present|current|now", str(text), re.I))
+    return (out[0] if out else "", out[1] if len(out) > 1 and not current else "", current)
+
+
+def _field_id(f: Field) -> tuple[str, int]:
+    """("jobTitle", 1) for "My Experience|jobTitle#2": Workday's field id and the block's place."""
+    tail = f.key.split("|", 1)[1] if "|" in f.key else f.key
+    name, _, n = tail.partition("#")
+    return name, (int(n) - 1 if n.isdigit() else 0)
 
 
 def experience_answer(f: Field, ctx: dict, had: dict, suffix: str, now):
-    """My Experience, which Workday fills from the CV upload: keep what it filled, except
-    where the answer bank or CV source says better (degree, school name, a job's place)."""
-    from .answers import BANK, CV, SKIP, Answer, Missing
-    label = f.label
-    keep = Answer(now, "page", note="as Workday filled it in from your CV") if now not in (None, "", []) else None
+    """My Experience. Work history and education come from the CV source and answer bank,
+    block by block in the CV's order (Workday's own reading of the CV mixes sections
+    together); anything else keeps what Workday filled in."""
+    from .answers import BANK, CV, SKIP, Answer, Missing, _bank
     if f.kind == FILE:
         return None             # the CV: the bank's rule
-    if re.search(r"degree", label, re.I) and f.options:
-        sch = _bank_school(ctx, had.get(f"{f.key.split('|')[0]}|schoolName{suffix}", ""), suffix)
-        if not sch:
-            return keep or (Missing("no school in the answer bank for this education entry") if f.required else Answer("", SKIP))
-        words = sch.get("degree") or []
-        words = words if isinstance(words, list) else [words]
-        clean = [re.sub(r"\(\s*[^()]*years?\s*\)|[()]", " ", o).strip() for o in f.options]
-        for w in words:
-            for rx, opt_rx in DEGREES:
-                if re.search(rx, str(w), re.I):
-                    hit = [o for o, c in zip(f.options, clean, strict=True) if re.search(opt_rx, c, re.I)]
-                    if hit:
-                        return Answer(hit[0], BANK)
-        return keep or Missing("no degree option matches the answer bank")
-    if re.search(r"school|university|institution", label, re.I):
-        sch = _bank_school(ctx, now or "", suffix)
-        names = (sch or {}).get("school") or []
-        names = names if isinstance(names, list) else [names]
-        if names and now and any(str(n).lower() in str(now).lower() for n in names) and str(now) != str(names[0]):
-            return Answer(str(names[0]), BANK, note="Workday's reading of your CV mixed in other words")
-        return keep
-    if re.search(r"location", label, re.I):
-        company = str(had.get(f"{f.key.split('|')[0]}|companyName{suffix}", "")).lower()
-        for e in (ctx.get("source") or {}).get("experience") or []:
-            org = str(e.get("org") or "").lower()
-            if org and company and (org in company or company in org) and e.get("location"):
-                return Answer(e["location"], CV)
-        return keep or Answer("", SKIP)
+    name, i = _field_id(f)
+    keep = Answer(now, "page", note="as Workday filled it in from your CV") if now not in (None, "", []) else None
+    jobs = list((ctx.get("source") or {}).get("experience") or [])
+    schools = list(_bank(ctx["bank"], "education", "schools") or [])
+    job = jobs[i] if i < len(jobs) else None
+    sch = schools[i] if i < len(schools) else None
+    first = lambda v: (v[0] if isinstance(v, list) and v else v) or ""  # noqa: E731
+    if job and name in ("jobTitle", "companyName", "location", "startDate", "endDate", "currentlyWorkHere", "roleDescription"):
+        start, end, current = cv_dates(job.get("dates", ""))
+        value = {"jobTitle": job.get("title"), "companyName": job.get("org"), "location": job.get("location"),
+                 "startDate": start, "endDate": "" if current else end,
+                 "currentlyWorkHere": "Yes" if current else "",
+                 "roleDescription": "\n".join(f"- {b.get('text', '')}" for b in job.get("bullets") or [] if b.get("text"))}[name]
+        if value:
+            return Answer(value, CV)
+        return Answer("", SKIP) if not f.required else Missing("not in your CV source")
+    if sch and name in ("schoolName", "degree", "fieldOfStudy", "firstYearAttended", "lastYearAttended"):
+        if name == "degree":
+            words = sch.get("degree") or []
+            words = words if isinstance(words, list) else [words]
+            clean = [re.sub(r"\(\s*[^()]*years?\s*\)|[()]", " ", o).strip() for o in f.options]
+            for w in words:
+                for rx, opt_rx in DEGREES:
+                    if re.search(rx, str(w), re.I):
+                        hit = [o for o, c in zip(f.options, clean, strict=True) if re.search(opt_rx, c, re.I)]
+                        if hit:
+                            return Answer(hit[0], BANK)
+            return Missing("no degree option matches the answer bank")
+        value = {"schoolName": first(sch.get("school")), "fieldOfStudy": first(sch.get("discipline")),
+                 "firstYearAttended": sch.get("start_year"), "lastYearAttended": sch.get("end_year")}[name]
+        if value not in (None, ""):
+            return Answer(str(value), BANK)
+        return Answer("", SKIP) if not f.required else Missing("not in the answer bank's education")
     if keep:
         return keep
     if f.required:
@@ -749,6 +761,7 @@ class Workday:
             if inputs.count() >= len(parts):
                 for i, part in enumerate(parts):
                     inputs.nth(i).click()
+                    self.page.keyboard.press("Control+A")
                     inputs.nth(i).type(part, delay=40)
             else:
                 inputs.first.click()
@@ -831,6 +844,24 @@ class Workday:
         self.page.wait_for_timeout(1000)
         return ""
 
+    def ensure_panels(self, section: str, wanted: int) -> int:
+        """Press a section's Add button until it has `wanted` blocks (Work Experience,
+        Education: one per entry in your CV). Returns how many it has."""
+        sec = self.page.locator(f"[role=group][aria-labelledby={_q(section + '-section')}]")
+        if not sec.count() or wanted <= 0:
+            return 0
+        panels = lambda: sec.first.locator(f"[role=group][aria-labelledby^={_q(section + '-')}][aria-labelledby$='-panel']").count()  # noqa: E731
+        for _ in range(6):
+            n = panels()
+            if n >= wanted:
+                return n
+            add = sec.first.locator("[data-automation-id=add-button]")
+            if not add.count():
+                return n
+            self.click(add.last)
+            self.page.wait_for_timeout(1000)
+        return panels()
+
     def next(self) -> list[str]:
         """Press Save and Continue / Next. Returns the page's error messages ([] if it moved on)."""
         before = self.step()
@@ -870,6 +901,22 @@ def group_of(step: str) -> str:
 
 
 # ---------------------------------------------------------------- one job
+
+def _cv_counts() -> tuple[int, int]:
+    """How many jobs the CV source lists, and how many schools the answer bank does."""
+    from ..cv.content import load_source
+    from .answers import _bank, load_bank
+    from .packet import bank_path
+    try:
+        jobs = len(load_source(config.CV_SOURCE_PATH).get("experience") or [])
+    except Exception:  # noqa: BLE001
+        jobs = 0
+    try:
+        schools = len(_bank(load_bank(bank_path()), "education", "schools") or [])
+    except Exception:  # noqa: BLE001
+        schools = 0
+    return jobs, schools
+
 
 def _rule_answers(fields: list[dict], p: dict) -> dict[str, object]:
     """Answers from the bank alone, for the read run (no model, nothing written)."""
@@ -950,6 +997,12 @@ def run_job(page, p: dict, submit: bool, mode: str, shots: Path, log=print, keep
     for _ in range(12):
         wd.wait_ready()
         step, fields = wd.read()
+        if re.match(r"my experience", step, re.I):
+            jobs, schools = _cv_counts()
+            added = wd.ensure_panels("Work-Experience", jobs) + wd.ensure_panels("Education", schools)
+            if added:
+                page.wait_for_timeout(500)
+                step, fields = wd.read()
         if not step:
             res.problems.append("couldn't tell which Workday page this is")
             break
