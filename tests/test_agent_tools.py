@@ -8,6 +8,9 @@ from jobagent import agent, config, store
 from jobagent.ats import Board, Posting
 from jobagent.harvest import BoardResult, to_candidate
 from jobagent.registry import Registry
+from datetime import date as _date
+
+TODAY = _date.today().isoformat()
 
 
 def call(tools, name, args):
@@ -33,7 +36,7 @@ def setup_run(tmp_path, monkeypatch, n=3):
     reg = Registry([])
     reg.add(board, "Acme", source="seed")
     posts = [Posting("lever", "acme", "Acme", str(i), f"ML Engineer {i}", f"https://jobs.lever.co/acme/{i}",
-                     location="Bengaluru, India", description="2+ years of experience") for i in range(n)]
+                     location="Bengaluru, India", description="2+ years of experience", posted=TODAY) for i in range(n)]
     run = agent.Run(reg)
     run.absorb([BoardResult(board, ok=True, postings=n, candidates=[to_candidate(p, board) for p in posts])])
     return run, agent.build_tools(run)
@@ -63,7 +66,7 @@ def test_us_cap_and_experience_default(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "MAX_NEW_JOBS", 10)
     monkeypatch.setattr(config, "SIDE_MARKETS", {"United States": 2})
     india_id = next(iter(run.pool))
-    us_jobs = [{"company": f"US{i}", "role": "ML Engineer", "location": "Seattle, WA",
+    us_jobs = [{"posted": TODAY, "company": f"US{i}", "role": "ML Engineer", "location": "Seattle, WA",
                 "url": f"https://us.com/{i}", "why": "fits"} for i in range(3)]
     res = call(tools, "add_jobs", {"jobs": us_jobs + [{"candidate_id": india_id, "why": "fits"}]})
     assert res["added"] == 3  # two US plus the India one; the third US job is refused
@@ -83,7 +86,7 @@ def test_company_cap_leaves_the_rest_undecided(tmp_path, monkeypatch):
     assert sum("already has 3 this run" in r["reason"] for r in res["rejected"]) == 2
     assert call(tools, "get_candidates", {"market": "India"})["total_open"] == 2
     # a later call in the same run still respects the cap
-    res = call(tools, "add_jobs", {"jobs": [{"company": "ACME", "role": "AI Engineer", "location": "Pune",
+    res = call(tools, "add_jobs", {"jobs": [{"posted": TODAY, "company": "ACME", "role": "AI Engineer", "location": "Pune",
                                              "url": "https://acme.com/9", "why": "fits"}]})
     assert res["added"] == 0
 
@@ -105,7 +108,7 @@ def test_is_known(tmp_path, monkeypatch):
 def _pool(run, board, specs):
     from jobagent.harvest import BoardResult, to_candidate
     posts = [Posting(board.ats, board.slug, comp, str(i), title, f"https://x.com/{board.slug}/{i}", location=loc,
-                     description="Build things.") for i, (comp, title, loc) in enumerate(specs)]
+                     description="Build things.", posted=TODAY) for i, (comp, title, loc) in enumerate(specs)]
     run.absorb([BoardResult(board, ok=True, postings=len(posts), candidates=[to_candidate(p, board) for p in posts])])
 
 
@@ -178,7 +181,7 @@ def test_mcf_link_is_refused_and_employer_page_is_recorded(tmp_path, monkeypatch
     board = Board("mycareersfuture", "sg")
     mcf_url = "https://www.mycareersfuture.gov.sg/job/engineering/ai-engineer-cfgi-0123456789abcdef0123456789abcdef"
     p = Posting("mycareersfuture", "sg", "CFGI", "0123456789abcdef0123456789abcdef", "AI Engineer", mcf_url,
-                location="Singapore", compensation="SGD 7,000–9,000 / month", description="Build agents.")
+                location="Singapore", compensation="SGD 7,000–9,000 / month", description="Build agents.", posted=TODAY)
     run.absorb([BoardResult(board, ok=True, postings=1, candidates=[to_candidate(p, board)])])
     cand = run.open_candidates("Singapore")[0]
     assert "citizens and PRs" in cand.summary()["apply_via"]
@@ -189,7 +192,7 @@ def test_mcf_link_is_refused_and_employer_page_is_recorded(tmp_path, monkeypatch
     assert [c.id for c in run.open_candidates("Singapore")] == [cand.id]
 
     # A hand-entered MyCareersFuture link is refused the same way.
-    res = call(tools, "add_jobs", {"jobs": [{"company": "CFGI", "role": "AI Engineer", "location": "Singapore",
+    res = call(tools, "add_jobs", {"jobs": [{"posted": TODAY, "company": "CFGI", "role": "AI Engineer", "location": "Singapore",
                                              "url": mcf_url, "why": "fits"}]})
     assert res["added"] == 0 and res["rejected"][0]["reason"] == mcf.NOT_A_ROUTE
 
@@ -234,7 +237,7 @@ def _board_pool(run, board, specs, postings=None, applicants=None):
     from jobagent.harvest import BoardResult, to_candidate
     posts = [Posting(board.ats, board.slug, comp, f"{board.slug}{i}", title, f"https://x.com/{board.slug}/{i}",
                      location=loc, description="Build things.",
-                     extra={"applicants": applicants} if applicants is not None else {})
+                     extra={"applicants": applicants} if applicants is not None else {}, posted=TODAY)
              for i, (comp, title, loc) in enumerate(specs)]
     run.absorb([BoardResult(board, ok=True, postings=postings or len(posts),
                             candidates=[to_candidate(p, board) for p in posts])])
@@ -257,7 +260,7 @@ def test_a_company_recorded_recently_is_held_back(tmp_path, monkeypatch):
     # Grab (3 days ago) is out of the pool; Stripe (20 days ago) is back.
     assert [c.company for c in run.open_candidates()] == ["Stripe"]
     assert run.held_back == {"Grab": 1} and "Held back" in agent.harvest_summary(run)
-    res = call(tools, "add_jobs", {"jobs": [{"company": "Grab", "role": "AI Engineer", "location": "Singapore",
+    res = call(tools, "add_jobs", {"jobs": [{"posted": TODAY, "company": "Grab", "role": "AI Engineer", "location": "Singapore",
                                              "url": "https://grab.careers/1", "why": "x"}]})
     assert res["added"] == 0 and "held back for 14 days" in res["rejected"][0]["reason"]
 
@@ -299,3 +302,26 @@ def test_spare_slots_skip_a_market_left_with_only_crowded_candidates(tmp_path, m
     india = [c.id for c in run.open_candidates("India")]
     # Singapore's only candidate is crowded and the cap is 0, so India may take the spare slots.
     assert call(tools, "add_jobs", {"jobs": [{"candidate_id": i, "why": "x"} for i in india]})["added"] == 3
+
+
+def test_add_jobs_refuses_undated_and_old_postings(tmp_path, monkeypatch):
+    from datetime import timedelta
+    run, tools = setup_run(tmp_path, monkeypatch, n=1)
+    monkeypatch.setattr(config, "MAX_NEW_JOBS", 10)
+    cutoff = config.MAX_POSTING_AGE_DAYS
+    day = lambda n: (_date.today() - timedelta(days=n)).isoformat()
+    job = lambda i, posted: {"company": f"Co{i}", "role": "ML Engineer", "location": "Singapore",
+                             "url": f"https://co{i}.com/jobs/1", "posted": posted, "why": "x"}
+    res = call(tools, "add_jobs", {"jobs": [job(1, ""), job(2, day(cutoff + 1)), job(3, day(cutoff)),
+                                            job(4, "3 weeks ago")]})
+    assert res["added"] == 1 and store.read_jobs()[0]["company"] == "Co3"
+    reasons = [r["reason"] for r in res["rejected"]]
+    assert reasons[0].startswith("no posting date") and reasons[2].startswith("no posting date")
+    assert f"posted {cutoff + 1} days ago" in reasons[1]
+
+    # A pool candidate is judged by the board's own date, not one the agent passes.
+    cid = next(iter(run.pool))
+    run.pool[cid].posted = day(40)
+    res = call(tools, "add_jobs", {"jobs": [{"candidate_id": cid, "posted": TODAY, "why": "x"}]})
+    assert res["added"] == 0 and "posted 40 days ago" in res["rejected"][0]["reason"]
+    assert cid not in run.decided

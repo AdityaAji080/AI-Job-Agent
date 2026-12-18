@@ -12,6 +12,9 @@ from jobagent.ats import Posting
 from jobagent.cv import llm
 from jobagent.cv.content import baseline, load_source
 from jobagent.cv.tailor import cached_notes, tailor
+from datetime import date as _date
+
+TODAY = _date.today().isoformat()
 
 SOURCE = load_source(Path(__file__).parent.parent / "example" / "profile" / "cv_source.yaml")
 needs_latex = pytest.mark.skipif(not shutil.which("pdflatex"), reason="pdflatex not installed")
@@ -94,7 +97,7 @@ def test_posting_saved_and_loaded_under_any_url_spelling(data):
 
 def test_same_job_matches_greenhouse_ids_on_company_domains():
     p = Posting("greenhouse", "netradyne", "Netradyne", "4739224005", "MLE",
-                "https://www.netradyne.com/company/careers?gh_jid=4739224005")
+                "https://www.netradyne.com/company/careers?gh_jid=4739224005", posted=TODAY)
     assert postings._same_job(p, "https://www.netradyne.com/company/careers?gh_jid=4739224005")
     assert not postings._same_job(p, "https://www.netradyne.com/company/careers?gh_jid=111")
 
@@ -122,7 +125,7 @@ def test_add_jobs_saves_the_posting_text(data, monkeypatch):
 
 
 def test_update_job_sets_cv_and_keeps_your_edits(data):
-    store.append_jobs([{"company": "Acme", "role": "MLE", "url": "https://jobs.lever.co/acme/1",
+    store.append_jobs([{"posted": TODAY, "company": "Acme", "role": "MLE", "url": "https://jobs.lever.co/acme/1",
                         "market": "India", "why": "x"}])
     store.update_job("https://jobs.lever.co/acme/1", applied="yes")
     assert store.update_job("https://jobs.lever.co/acme/1/", cv="applications/a/cv.pdf")

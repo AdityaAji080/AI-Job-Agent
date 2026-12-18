@@ -31,7 +31,7 @@ flowchart LR
     P --> A[Claude agent]
     A -->|record| J[(jobs.csv<br/>tracker)]
     A -->|skip, with reason| S[(seen.csv)]
-    A -->|names companies;<br/>find_boards probes APIs| D[register_board]
+    A -->|names companies;<br/>find_boards probes APIs,<br/>scan_careers_pages reads careers pages| D[register_board]
     D --> R
     D -->|harvest immediately| P
     S -.->|never judged twice| F
@@ -54,17 +54,21 @@ flowchart LR
   instead (`add_jobs` refuses a MyCareersFuture link), or skips it when there is no route
   to apply.
 - **A cheap prefilter removes the obvious.** Postings outside the target countries,
-  non-engineering titles, and anything already tracked or judged never reach the model.
+  non-engineering titles, postings older than `MAX_POSTING_AGE_DAYS` (15 by default, by the
+  board's own posted or reposted date), and anything already tracked or judged never reach
+  the model. `add_jobs` also refuses any job whose posting date is older or can't be found.
   It is deliberately loose: when unsure, it keeps the posting.
 - **The model only judges.** It reads a compact summary of each candidate, including the
   sentences that state experience or PhD requirements, and opens the full posting only
   when the summary doesn't settle it. Every decision is written down, so nothing is judged
   twice.
-- **The registry learns.** A share of the budget (`DISCOVERY_RESERVE`, 30% by default)
-  is kept for a second, discovery-only session, starting with the markets that have the
-  fewest registered boards. It names
-  employers in each market, and `find_boards` checks each name against six job-board
-  systems' APIs by trying likely slugs (web `site:` searches mostly return aggregators, so
+- **The registry learns.** A share of the budget (`DISCOVERY_RESERVE`, 30% by default),
+  plus `DISCOVERY_EXTRA_USD` on top ($1.50 by default), funds a second, discovery-only
+  session, starting with the markets that have the fewest registered boards. It names
+  employers in each market that the registry doesn't know, and `find_boards` checks each
+  name against six job-board systems' APIs by trying likely slugs. For names it misses, the
+  agent finds the company's own careers page and `scan_careers_pages` reads the boards it
+  links to or embeds, Workday included (web `site:` searches mostly return aggregators, so
   they're a fallback). A confirmed board is registered and harvested on the spot and on every
   later run, so one discovered company is worth every role it ever posts. Discovery doesn't
   use up the run's job slots, so it continues after they're full.
@@ -104,7 +108,7 @@ jobagent/
   registry.py     boards.csv: every board found, with health and yield stats
   discover.py     finds a company's board from its name by probing each system's API
   store.py        jobs.csv and seen.csv, with URL normalisation for deduplication
-  agent.py        the Claude Agent SDK run and the seven tools it gets
+  agent.py        the Claude Agent SDK run and the eight tools it gets
   prompt.py       the run instructions (profile-specific text comes from your files)
   seed.py         add boards by hand, or from an existing tracker
   postings.py     saved posting text, and re-reading a posting from its job board
@@ -160,7 +164,10 @@ Personal files live in a **separate private repository**, so this one can be pub
      or `when_asked`, `unless_declined`), `MARKET_RELEASE_AFTER` (default 15: candidates
      judged in a market before its unfilled share goes to the others), `DISCOVERY_RESERVE`
      (default 0.3: share of the budget kept for a second, discovery-only session that
-     starts with the markets with the fewest registered boards), `BOARD_RETIRE_AFTER` (default 300: a board is disabled after this many pool
+     starts with the markets with the fewest registered boards), `DISCOVERY_EXTRA_USD`
+     (default 1.50: added to the discovery session's budget, on top of `MAX_BUDGET_USD`),
+     `MAX_POSTING_AGE_DAYS` (default 15: jobs posted or reposted longer ago are never
+     recorded), `BOARD_RETIRE_AFTER` (default 300: a board is disabled after this many pool
      candidates with none recorded; 0 turns it off), `JOBAGENT_MODEL` (default `sonnet`; set to
      `opus` for the larger model)
      and `MAX_TAILOR` (default 40: CVs tailored per scheduled run)
@@ -493,12 +500,13 @@ Anthropic API is the only cost:
 
 | | Per run | Per week (7 runs) |
 | --- | --- | --- |
-| Job search | up to `MAX_BUDGET_USD` ($2 by default) | up to $14 |
+| Job search | up to `MAX_BUDGET_USD` plus `DISCOVERY_EXTRA_USD` ($3.50 by default) | up to $24.50 |
 | CV tailoring, Batch API | about $0.07–0.14 per CV, one per job recorded (6 by default) | about $3–6 |
 | Cover letters, Batch API | about $0.05–0.08 each, only where the posting requires one (by default) | usually under $1 |
 
-The judging session gets 70% of the search budget and a discovery-only session the rest
-(`DISCOVERY_RESERVE`). A session that reaches its share simply stops; what it recorded is
+The judging session gets 70% of `MAX_BUDGET_USD` and a discovery-only session the rest
+(`DISCOVERY_RESERVE`) plus `DISCOVERY_EXTRA_USD`. The `discovery_cost_usd` column of
+`data/runs.csv` shows what discovery spent. A session that reaches its share simply stops; what it recorded is
 kept.
 
 Tailoring a job by hand (the Tailor CVs workflow with URLs, or `tailor` locally) skips the

@@ -11,6 +11,9 @@ from jobagent.ats import Board, Posting
 from jobagent.harvest import harvest_board
 
 from tests.test_agent_tools import _board_pool, call, setup_run
+from datetime import date as _date
+
+TODAY = _date.today().isoformat()
 
 
 class _FakeAdapter:
@@ -34,8 +37,8 @@ def test_stale_postings_are_dropped_before_the_model(monkeypatch):
     monkeypatch.setitem(harvest.ADAPTERS, "lever", _FakeAdapter(posts))
     result = asyncio.run(harvest_board(None, Board("lever", "acme", "Acme"), set(), asyncio.Semaphore(1)))
     kept = sorted(c.id.rsplit(":", 1)[-1] for c in result.candidates)
-    assert kept == ["fresh", "intake"]
-    assert sum(n for reason, n in result.dropped.items() if reason.startswith("stale")) == 1
+    assert kept == ["fresh"]  # a future intake date no longer keeps an old posting
+    assert sum(n for reason, n in result.dropped.items() if reason.startswith("stale")) == 2
 
 
 def test_new_employers_rank_before_returning_ones(tmp_path, monkeypatch):
@@ -79,8 +82,8 @@ def test_company_cap_matches_name_variants(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "MAX_NEW_JOBS", 5)
     monkeypatch.setattr(config, "MAX_PER_COMPANY", 1)
     res = call(tools, "add_jobs", {"jobs": [
-        {"company": "Grab", "role": "ML Engineer", "location": "Singapore", "url": "https://grab.com/1", "why": "x"},
-        {"company": "Grab Taxi Holdings Pte Ltd", "role": "Perception Engineer", "location": "Singapore",
+        {"posted": TODAY, "company": "Grab", "role": "ML Engineer", "location": "Singapore", "url": "https://grab.com/1", "why": "x"},
+        {"posted": TODAY, "company": "Grab Taxi Holdings Pte Ltd", "role": "Perception Engineer", "location": "Singapore",
          "url": "https://grab.com/2", "why": "x"}]})
     assert res["added"] == 1 and "already has 1" in res["rejected"][0]["reason"]
 
@@ -128,7 +131,7 @@ def test_boards_that_never_pay_off_are_retired(tmp_path, monkeypatch):
 
     def feed(board, n):
         posts = [Posting("lever", board.slug, board.company, f"{board.slug}{i}", "ML Engineer",
-                         f"https://x.com/{board.slug}/{i}", location="Singapore") for i in range(n)]
+                         f"https://x.com/{board.slug}/{i}", location="Singapore", posted=TODAY) for i in range(n)]
         run.absorb([BoardResult(board, ok=True, postings=n, candidates=[to_candidate(p, board) for p in posts])])
 
     for name in ("Dead", "Paying", "Kept Co"):
@@ -158,8 +161,13 @@ def _fake_sessions(monkeypatch, costs):
     return calls
 
 
-@pytest.mark.parametrize("judging_cost,discovery", [(1.2, True), (2.9, False)])
-def test_budget_is_split_between_judging_and_discovery(tmp_path, monkeypatch, judging_cost, discovery):
+@pytest.mark.parametrize("judging_cost,extra,discovery", [
+    (1.2, 0.0, 1.8),    # the reserve alone: what judging left of MAX_BUDGET_USD
+    (2.9, 0.0, None),   # too little left, no extra: no discovery session
+    (2.9, 1.5, 1.6),    # the extra tops up what judging left
+    (1.2, 1.5, 3.3),
+])
+def test_budget_is_split_between_judging_and_discovery(tmp_path, monkeypatch, judging_cost, extra, discovery):
     import csv
     home = tmp_path / "home"
     (home / "profile").mkdir(parents=True)
@@ -174,6 +182,7 @@ def test_budget_is_split_between_judging_and_discovery(tmp_path, monkeypatch, ju
         monkeypatch.setattr(config, attr, home / rel)
     monkeypatch.setattr(config, "MAX_BUDGET_USD", 3.0)
     monkeypatch.setattr(config, "DISCOVERY_RESERVE", 0.3)
+    monkeypatch.setattr(config, "DISCOVERY_EXTRA_USD", extra)
     monkeypatch.setattr(agent.Registry, "load", classmethod(lambda cls: cls([])))
 
     async def no_harvest(boards, known):
@@ -188,9 +197,11 @@ def test_budget_is_split_between_judging_and_discovery(tmp_path, monkeypatch, ju
     assert len(calls) == (2 if discovery else 1)
     row = list(csv.DictReader(open(config.RUNS_CSV, encoding="utf-8")))[-1]
     if discovery:
-        assert calls[1][1] == pytest.approx(3.0 - judging_cost)
+        assert calls[1][1] == pytest.approx(discovery)
         assert "discovery session" in calls[1][0] and "Do step B for Singapore, India and Canada" in calls[1][0]
+        assert f"about ${discovery:.2f}" in calls[1][0]
         assert row["cost_usd"] == f"{judging_cost + 0.8:.2f}" and row["turns"] == "20"
+        assert row["discovery_cost_usd"] == "0.80"
         assert "Discovery session: summary 2" in row["summary"]
     else:
         assert row["cost_usd"] == f"{judging_cost:.2f}" and row["outcome"] == "success"
