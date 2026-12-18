@@ -120,7 +120,7 @@ def same(wanted, got, kind: str) -> bool:
     if isinstance(wanted, list):
         return sorted(_norm(w) for w in wanted) == sorted(_norm(g) for g in (got if isinstance(got, list) else [got]))
     if kind == LOCATION:
-        # Location pickers show the place they matched: "Bedford, NS, Canada" for "Bedford, Nova Scotia, Canada".
+        # Location pickers show the place they matched: "Kingston, ON, Canada" for "Kingston, Ontario, Canada".
         first = _norm(str(wanted).split(",")[0])
         return bool(first) and first in _norm(got)
     w, g = _norm(wanted), _norm(got)
@@ -141,7 +141,7 @@ def best_option(options: list[str], value: str, kind: str = SELECT) -> int | Non
     """Index of the dropdown option that matches the answer, or None when none fits well enough.
     Exact text first, then the option that starts with or contains the answer (or the
     answer the option), then for places the option with the same city and the same
-    province or country ("Bedford, NS, Canada" for "Bedford, Nova Scotia, Canada")."""
+    province or country ("Kingston, ON, Canada" for "Kingston, Ontario, Canada")."""
     want = _norm(value)
     if not want:
         return None
@@ -162,7 +162,7 @@ def best_option(options: list[str], value: str, kind: str = SELECT) -> int | Non
                 continue
             hits = sum(1 for b in bits[1:] if b in extra)
             if rest and not hits:
-                continue        # same city name elsewhere (Bedford, England)
+                continue        # same city name elsewhere (Kingston, Jamaica)
             scored.append((hits, -len(t), i))
         return max(scored)[2] if scored else None
     for i, t in enumerate(texts):
@@ -206,17 +206,18 @@ class Page:
             if c.count():
                 return c.first
         if self.portal == "greenhouse":
-            for group in (f"[aria-labelledby={_css_str('upload-label-' + key)}]", f"[aria-labelledby={_css_str(key + '-label')}]"):
-                c = page.locator(group)
-                if c.count():
-                    return c.first.locator("xpath=ancestor-or-self::div[contains(@class,'field-wrapper')][1]").first \
-                        if c.first.locator("xpath=ancestor::div[contains(@class,'field-wrapper')]").count() else c.first
-            ids = [key] + (["candidate-location"] if key == "location" else [])
+            # demographic questions are keyed demographic_<id> in the packet, <id> on the page
+            keys = [key] + ([key.split("_", 1)[1]] if key.startswith("demographic_") else [])
+            for k in keys:
+                for group in (f"[aria-labelledby={_css_str('upload-label-' + k)}]", f"[aria-labelledby={_css_str(k + '-label')}]"):
+                    c = page.locator(group)
+                    if c.count():
+                        return self._wrap(c.first, k)
+            ids = keys + (["candidate-location"] if key == "location" else [])
             for i in ids:
                 el = self._by_id(i)
                 if el is not None:
-                    wrap = el.first.locator("xpath=ancestor::div[contains(@class,'field-wrapper')][1]")
-                    return wrap.first if wrap.count() else el.first.locator("xpath=..")
+                    return self._wrap(el.first, i)
         if self.portal == "lever":
             for sel in (f"[name={_css_str(key)}]", f"[name={_css_str(key + '[]')}]"):
                 el = page.locator(sel)
@@ -239,6 +240,17 @@ class Page:
         if el is not None:
             return el.first.locator("xpath=..")
         return None
+
+    def _wrap(self, el, key: str):
+        """The block around a Greenhouse control: its field-wrapper, else the nearest
+        block that also holds the control's label (the self-identification section has
+        no field-wrapper), else the control's parent."""
+        for xp in ("xpath=ancestor-or-self::div[contains(@class,'field-wrapper')][1]",
+                   f"xpath=ancestor::div[.//*[@id={_xpath_str(key + '-label')}]][1]"):
+            w = el.locator(xp)
+            if w.count():
+                return w.first
+        return el.locator("xpath=..")
 
     # ------------------------------------------------------------ filling
 
@@ -501,6 +513,10 @@ class Page:
             if loc.count() and loc.first.is_visible():
                 return loc.first
         return None
+
+
+def _xpath_str(s: str) -> str:
+    return "'" + s + "'" if "'" not in s else '"' + s + '"'
 
 
 def _css_str(s: str) -> str:
