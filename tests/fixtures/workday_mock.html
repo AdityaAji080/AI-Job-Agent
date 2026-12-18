@@ -28,11 +28,17 @@ const PAGES = {
     {id:"extension", label:"Phone Extension", type:"text", req:false},
   ],
   "My Experience": [
-    {id:"jobTitle", label:"Job Title", type:"text", req:true, prefill:"Machine Learning Engineer"},
-    {id:"companyName", label:"Company", type:"text", req:true, prefill:"Other Co Ltd"},
-    {id:"location", label:"Location", type:"text", req:false, prefill:"Somewhere"},
-    {id:"schoolName", label:"School or University", type:"text", req:true, prefill:"Data Science, Example University"},
-    {id:"degree", label:"Degree", type:"listbox", req:true, options:["(Bachelor's Degree (\u226516 years))","(Master's Degree (\u226518 years))","(Other)"]},
+    {section:"Work-Experience", panel:[
+      {id:"jobTitle", label:"Job Title", type:"text", req:true},
+      {id:"companyName", label:"Company", type:"text", req:true},
+      {id:"location", label:"Location", type:"text", req:false},
+      {id:"startDate", label:"From", type:"date", parts:["Month","Year"], req:true},
+      {id:"roleDescription", label:"Role Description", type:"textarea", req:false}]},
+    {section:"Education", panel:[
+      {id:"schoolName", label:"School or University", type:"text", req:true},
+      {id:"degree", label:"Degree", type:"listbox", req:true, options:["(Bachelor's Degree (\u226516 years))","(Master's Degree (\u226518 years))","(Other)"]},
+      {id:"fieldOfStudy", label:"Field of Study", type:"prompt", req:false, options:["Computer Engineering","Data Science","Artificial Intelligence"]},
+      {id:"firstYearAttended", label:"From", type:"date", parts:["Year"], req:false}]},
     {id:"resume", label:"Resume/CV", type:"file", req:true},
     {id:"linkedInAccount", label:"LinkedIn", type:"text", req:false, check:/^https:\/\/www\.linkedin\.com\/in\//, msg:"Invalid LinkedIn URL"},
   ],
@@ -54,25 +60,47 @@ function progress(){
   return `<ol data-automation-id="progressBar">${STEPS.map((s,k)=>`<li data-automation-id="${k===i?"progressBarActiveStep":"progressBarInactiveStep"}">${k===i?`<label>current step ${i+1} of ${STEPS.length}</label>`:""}<label>${s}</label></li>`).join("")}</ol>`;
 }
 function field(q){
-  const v = S.answers[q.id] ?? q.prefill ?? "";
-  const lab = `<label for="i-${q.id}"><span>${q.label}${q.req?'<abbr aria-hidden="true">*</abbr>':""}</span></label>`;
+  const v = S.answers[q.uid] ?? q.prefill ?? "";
+  const lab = `<label for="i-${q.uid}"><span>${q.label}${q.req?'<abbr aria-hidden="true">*</abbr>':""}</span></label>`;
   let ctl = "";
-  if (q.type==="text") ctl = `<input type="text" id="i-${q.id}" data-automation-id="${q.id}" value="${v}" ${q.req?'aria-required="true"':""}>`;
-  if (q.type==="textarea") ctl = `<textarea id="i-${q.id}">${v}</textarea>`;
+  if (q.type==="text") ctl = `<input type="text" id="i-${q.uid}" data-automation-id="${q.id}" value="${v}" ${q.req?'aria-required="true"':""}>`;
+  if (q.type==="textarea") ctl = `<textarea id="i-${q.uid}">${v}</textarea>`;
   if (q.type==="file") ctl = `<input type="file" data-automation-id="file-upload-input-ref"><div data-automation-id="file-upload-item-name">${v}</div>`;
-  if (q.type==="listbox") ctl = `<button type="button" aria-haspopup="listbox" id="i-${q.id}" data-q="${q.id}">${v||"Select One"}</button>`;
+  if (q.type==="listbox") ctl = `<button type="button" aria-haspopup="listbox" id="i-${q.uid}" data-q="${q.id}">${v||"Select One"}</button>`;
   if (q.type==="prompt") ctl = `<div data-automation-id="multiselectInputContainer"><input data-uxi-widget-type="selectinput" data-q="${q.id}">${v?`<div role="option" data-automation-id="selectedItem"><p data-automation-id="promptOption">${v}</p><span data-automation-id="DELETE_charm">x</span></div>`:""}</div>`;
-  if (q.type==="radio") ctl = `<fieldset><legend>${q.label}${q.req?" *":""}</legend>${q.options.map((o,k)=>`<input type="radio" name="${q.id}" id="r-${q.id}-${k}" value="${k}" ${v===o?"checked":""}><label for="r-${q.id}-${k}">${o}</label>`).join("")}</fieldset>`;
-  if (q.type==="checkbox") ctl = `<input type="checkbox" id="i-${q.id}" ${v==="Yes"?"checked":""}><label for="i-${q.id}">${q.own}</label>`;
-  return `<div data-automation-id="formField-${q.id}">${q.type==="radio"?"":lab}${ctl}<div class="err"></div></div>`;
+  if (q.type==="radio") ctl = `<fieldset><legend>${q.label}${q.req?" *":""}</legend>${q.options.map((o,k)=>`<input type="radio" name="${q.uid}" id="r-${q.uid}-${k}" value="${k}" ${v===o?"checked":""}><label for="r-${q.uid}-${k}">${o}</label>`).join("")}</fieldset>`;
+  if (q.type==="date") { const parts = String(v).split("/"); ctl = `<div data-automation-id="dateInputWrapper">${q.parts.map((x,k)=>`<input role="spinbutton" aria-label="${x}" data-automation-id="dateSection${x}-input" value="${parts.length===q.parts.length?parts[k]:""}">`).join("")}</div>`; }
+  if (q.type==="checkbox") ctl = `<input type="checkbox" id="i-${q.uid}" ${v==="Yes"?"checked":""}><label for="i-${q.uid}">${q.own}</label>`;
+  return `<div data-automation-id="formField-${q.id}" data-uid="${q.uid}">${q.type==="radio"?"":lab}${ctl}<div class="err"></div></div>`;
+}
+function layout(qs){
+  let html = "", i = 0;
+  while (i < qs.length) {
+    const q = qs[i];
+    if (!q.section) { html += field(q); i++; continue; }
+    const sec = q.section; let inner = "", n = 0;
+    while (i < qs.length && qs[i].section === sec) {
+      const k = qs[i].n; let panel = "";
+      while (i < qs.length && qs[i].section === sec && qs[i].n === k) { panel += field(qs[i]); i++; }
+      inner += `<div role="group" aria-labelledby="${sec}-${k}-panel"><h4 id="${sec}-${k}-panel">${sec} ${k}</h4>${panel}</div>`; n = k;
+    }
+    html += `<div role="group" aria-labelledby="${sec}-section"><h3 id="${sec}-section">${sec}</h3>${inner}<button type="button" data-automation-id="add-button" data-section="${sec}">Add Another</button></div>`;
+  }
+  return html;
 }
 function questions(name){
   const out = [];
   const canada = (S.answers.country ?? "India") === "Canada";
   for (let q of PAGES[name]) {
+    if (q.section) {
+      const n = (S.panels||{})[q.section] ?? 1;
+      for (let k = 1; k <= n; k++) for (const x of q.panel) out.push({...x, uid: x.id + (k>1?"#"+k:""), section:q.section, n:k, prefill: (S.prefill||{})[x.id + (k>1?"#"+k:"")]});
+      continue;
+    }
+    q = {...q, uid: q.id};
     if (q.onlyCanada && !canada) continue;
     if (q.canada && canada) q = {...q, label: q.canada};
-    out.push(q); if (q.followup && S.answers[q.id]===q.followup.when) out.push(q.followup);
+    out.push(q); if (q.followup && S.answers[q.uid]===q.followup.when) out.push({...q.followup, uid:q.followup.id});
   }
   return out;
 }
@@ -124,7 +152,7 @@ function render(){
   }
   if (name==="Autofill with Resume") {
     app.innerHTML = `${progress()}<div data-automation-id="applyFlowAutoFillPage"><div data-automation-id="resumeUpload"><input type="file" data-automation-id="file-upload-input-ref"><div data-automation-id="file-upload-item-name">${S.resume||""}</div></div></div>${button("pageFooterNextButton","Continue")}`;
-    app.querySelector("input[type=file]").onchange = e => { S.resume = e.target.files[0].name; S.answers.jobTitle = "Machine Learning Engineer"; render(); };
+    app.querySelector("input[type=file]").onchange = e => { S.resume = e.target.files[0].name; S.prefill = {jobTitle:"Machine Learning Engineer", companyName:"Other Co Ltd", location:"Somewhere", roleDescription:"Built things. PROJECTS", schoolName:"Data Science, Example University"}; render(); };
     app.querySelector("[data-automation-id=click_filter]").onclick = () => { if (S.resume) { S.step += 1; S.loading = true; render(); } };
     return;
   }
@@ -133,18 +161,21 @@ function render(){
     app.querySelector("[data-automation-id=click_filter]").onclick = () => { S.view="done"; render(); };
     return;
   }
-  app.innerHTML = `${progress()}${name==="My Information"&&S.answers["legalName--firstName"]?'<div data-automation-id="inputAlert">Alert: Verify that the field First Name is correctly capitalized</div>':""}<div>${questions(name).map(field).join("")}</div>${button("pageFooterNextButton","Save and Continue")}`;
+  app.innerHTML = `${progress()}${name==="My Information"&&S.answers["legalName--firstName"]?'<div data-automation-id="inputAlert">Alert: Verify that the field First Name is correctly capitalized</div>':""}<div>${layout(questions(name))}</div>${button("pageFooterNextButton","Save and Continue")}`;
+  app.querySelectorAll("[data-automation-id=add-button]").forEach(btn => btn.onclick = () => {
+    const sec = btn.getAttribute("data-section"); S.panels = S.panels || {}; S.panels[sec] = (S.panels[sec] ?? 1) + 1; render(); });
   for (const q of questions(name)) {
-    const box = app.querySelector(`[data-automation-id="formField-${q.id}"]`);
-    if (q.type==="text") box.querySelector("input").oninput = e => { S.answers[q.id] = e.target.value; save(); };
-    if (q.type==="textarea") box.querySelector("textarea").oninput = e => { S.answers[q.id] = e.target.value; save(); };
-    if (q.type==="file") box.querySelector("input").onchange = e => { S.answers[q.id] = e.target.files[0].name; render(); };
-    if (q.type==="radio") box.querySelectorAll("input").forEach((r,k) => r.onchange = () => { S.answers[q.id] = q.options[k]; save(); });
-    if (q.type==="checkbox") box.querySelector("input").onchange = e => { S.answers[q.id] = e.target.checked ? "Yes" : ""; save(); };
+    const box = app.querySelector(`[data-uid="${q.uid}"]`);
+    if (q.type==="text") box.querySelector("input").oninput = e => { S.answers[q.uid] = e.target.value; save(); };
+    if (q.type==="textarea") box.querySelector("textarea").oninput = e => { S.answers[q.uid] = e.target.value; save(); };
+    if (q.type==="file") box.querySelector("input").onchange = e => { S.answers[q.uid] = e.target.files[0].name; render(); };
+    if (q.type==="radio") box.querySelectorAll("input").forEach((r,k) => r.onchange = () => { S.answers[q.uid] = q.options[k]; save(); });
+    if (q.type==="date") box.querySelectorAll("input").forEach(i => i.oninput = () => { const vals = Array.from(box.querySelectorAll("input")).map(x=>x.value); S.answers[q.uid] = vals.every(Boolean) ? vals.join("/") : ""; save(); });
+    if (q.type==="checkbox") box.querySelector("input").onchange = e => { S.answers[q.uid] = e.target.checked ? "Yes" : ""; save(); };
     if (q.type==="listbox") box.querySelector("button").onclick = () => {
       const ul = el(`<ul role="listbox">${["Select One",...q.options].map(o=>`<li role="option">${o}</li>`).join("")}</ul>`);
       document.body.appendChild(ul);
-      ul.querySelectorAll("li").forEach(li => li.onclick = () => { if (li.textContent!=="Select One") S.answers[q.id] = li.textContent;
+      ul.querySelectorAll("li").forEach(li => li.onclick = () => { if (li.textContent!=="Select One") S.answers[q.uid] = li.textContent;
         if (q.id==="country") S.answers.countryPhoneCode = {Canada:"Canada (+1)", India:"India (+91)", Singapore:"Singapore (+65)"}[li.textContent];
         ul.remove(); render(); });
       const close = ev => { if (ev.key==="Escape") { ul.remove(); document.removeEventListener("keydown", close); } };
@@ -156,16 +187,16 @@ function render(){
       const hits = q.options.filter(o => o.toLowerCase().includes(inp.value.toLowerCase().split(" ")[0]));
       const ul = el(`<div>${hits.map(o=>`<div data-automation-id="promptOption" role="option">${o}</div>`).join("")}</div>`);
       document.body.appendChild(ul);
-      ul.querySelectorAll("[role=option]").forEach(o => o.onclick = () => { S.answers[q.id] = o.textContent; ul.remove(); render(); });
+      ul.querySelectorAll("[role=option]").forEach(o => o.onclick = () => { S.answers[q.uid] = o.textContent; ul.remove(); render(); });
     }; }
   }
   app.querySelector("[data-automation-id=click_filter]").onclick = () => {
     let bad = false;
     for (const q of questions(name)) {
-      const v = S.answers[q.id] ?? q.prefill;
+      const v = S.answers[q.uid] ?? q.prefill;
       const why = q.req && !v ? `${q.label} is required` : (v && q.check && !q.check.test(v) ? q.msg : "");
       if (why) { bad = true;
-        app.querySelector(`[data-automation-id="formField-${q.id}"] .err`).outerHTML = `<div data-automation-id="errorMessage"><span>Error:</span> ${why}</div>`; }
+        app.querySelector(`[data-uid="${q.uid}"] .err`).outerHTML = `<div data-automation-id="errorMessage"><span>Error:</span> ${why}</div>`; }
     }
     if (!bad) { S.step += 1; S.loading = true; render(); }
   };
