@@ -757,15 +757,18 @@ class Workday:
                     return "date field: the answer isn't a date"
                 text = datetime.now().strftime("%m/%d/%Y")
             parts = re.split(r"[/.-]", text)
-            inputs = b.locator("input[data-automation-id^=dateSection], [data-automation-id^=dateSection] input")
+            inputs = b.locator("input[data-automation-id^=dateSection][data-automation-id$=-input], "
+                               "[data-automation-id^=dateSection] input")
             if inputs.count() >= len(parts):
+                # Workday draws each part's text over its input, so the input can't be clicked:
+                # focus it and type
                 for i, part in enumerate(parts):
-                    inputs.nth(i).click()
+                    inputs.nth(i).focus()
                     self.page.keyboard.press("Control+A")
-                    inputs.nth(i).type(part, delay=40)
+                    self.page.keyboard.type(part, delay=40)
             else:
-                inputs.first.click()
-                inputs.first.type(re.sub(r"\D", "", text), delay=40)
+                inputs.first.focus()
+                self.page.keyboard.type(re.sub(r"\D", "", text), delay=40)
             return ""
         box = b.locator("textarea" if c == "textarea" else "input:not([type=hidden])").first
         box.fill(values[0])

@@ -226,6 +226,12 @@ def _rules() -> list[Rule]:
                 if isinstance(got, Answer):
                     return got
             return _fit(f, entry.get("status"), BANK, True, c)
+        # "Are you legally eligible to work in Canada (citizen, permanent resident or valid work
+        # permit)?" names a permit but asks about eligibility: only a question that asks
+        # whether you need sponsorship gets the sponsorship answer.
+        needs = re.search(r"(require|need|will you|would you|now or in the future).{0,60}(sponsor|visa|permit)|sponsorship", f.label, re.I)
+        if authorised and sponsorship and not needs:
+            sponsorship = None
         if sponsorship and not (authorised and "without" in f.label.lower()):
             return _fit(f, entry.get("sponsorship"), BANK, True, c)
         if authorised:
@@ -355,7 +361,9 @@ def _rules() -> list[Rule]:
         (R(r"(ever|previously|currently or have you ever)\b.{0,40}\b(employed|worked)|former\b.{0,40}\bemployee"), worked_here),
         (R(r"partner or reseller|reseller|work for a competitor"), bank("legal", "works_for_partner_or_competitor", review=True)),
         (R(r"relative|family member|close (personal )?relationship"), bank("legal", "relatives_at_company", review=True)),
-        (R(r"secondary employment|outside (employment|business)|advisory (role|position)|moonlight"),
+        (R(r"social insurance number|\bSIN\b"), bank("legal", "canada_sin", review=True)),
+        (R(r"canadian (military|forces)|military service|armed forces"), bank("legal", "military_service", review=True)),
+        (R(r"secondary employment|outside (employment|business|activit)|advisory (role|position)|moonlight"),
          bank("legal", "secondary_employment", review=True)),
         (R(r"highest (diploma|qualification|degree|level of education)"), bank("education", "highest")),
         (R(r"graduat(ion|ed) (year|date)|year of graduation"), bank("education", "graduation_year")),
