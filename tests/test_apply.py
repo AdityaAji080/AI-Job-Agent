@@ -1,0 +1,266 @@
+"""Application packets: forms read into one shape, answered from the bank, checked."""
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from jobagent import config, store
+from jobagent.apply import answers, draft, forms, packet
+from jobagent.apply.answers import BANK, ESTIMATE, FILE_SRC, SKIP, WRITTEN, Answer
+
+FIX = Path(__file__).parent / "fixtures"
+EXAMPLE_BANK = Path(__file__).parent.parent / "example" / "profile" / "answers.yaml"
+
+SOURCE = {"name": "Jane Doe", "contact": {"email": "jane@example.com", "phone": "+65 8000 0000",
+                                          "linkedin": "linkedin.com/in/jane", "github": "github.com/jane"},
+          "summary": "Engineer with 2 years of real-time systems work.",
+          "experience": [{"id": "acme", "employer": "Acme", "bullets": [{"id": "b1", "text": "Cut latency 40%"}]}]}
+
+
+def bank(**overrides):
+    b = yaml.safe_load(EXAMPLE_BANK.read_text(encoding="utf-8"))
+    b.update(overrides)
+    return b
+
+
+def ctx(market="Singapore", **kw):
+    return {"bank": kw.pop("bank", bank()), "source": SOURCE, "market": market,
+            "cv": "applications/x/CV.pdf", "letter": "", **kw}
+
+
+def by_key(fields):
+    return {f.key: f for f in fields}
+
+
+# ---------------------------------------------------------------- locating forms
+
+@pytest.mark.parametrize("url,expected", [
+    ("https://job-boards.greenhouse.io/temus/jobs/5490250008", ("greenhouse", "temus", "5490250008")),
+    ("https://job-boards.eu.greenhouse.io/binance/jobs/5025513101", ("greenhouse", "binance", "5025513101")),
+    ("https://boards.greenhouse.io/embed/job_app?for=acme&token=123", ("greenhouse", "acme", "123")),
+    ("https://jobs.ashbyhq.com/wealthsimple/e9261541-3693", ("ashby", "wealthsimple", "e9261541-3693")),
+    ("https://jobs.lever.co/sonarsource/01f62bc5/apply", ("lever", "sonarsource", "01f62bc5")),
+    ("https://stripe.com/jobs/listing/x?gh_jid=777", ("greenhouse", "stripe", "777")),
+    ("https://www.myworkdayjobs.com/x/job/1", None),
+    ("https://www.linkedin.com/jobs/view/1", None),
+])
+def test_locate(url, expected):
+    t = forms.locate(url, {"stripe": "stripe"}, "Stripe")
+    assert (t and (t.portal, t.board, t.job_id)) == expected
+
+
+# ---------------------------------------------------------------- parsing
+
+def test_greenhouse_form():
+    fields = forms.parse_greenhouse(json.loads((FIX / "greenhouse_form.json").read_text()))
+    f = by_key(fields)
+    assert "resume_text" not in f and "longitude" not in f          # paste box and hidden fields dropped
+    assert f["resume"].kind == forms.FILE and f["resume"].required
+    assert f["location"].kind == forms.LOCATION
+    assert f["question_19772328004"].label == "Github/Gitlab Profile URL"
+    assert f["gender"].group == "eeo" and "Decline To Self Identify" in f["gender"].options
+    assert f["question_19772327004"].options == ["Yes", "No"]
+
+
+def test_ashby_form():
+    fields = forms.parse_ashby(json.loads((FIX / "ashby_form.json").read_text()))
+    f = by_key(fields)
+    assert "hidden1" not in f
+    assert f["e2a73ff7"].kind == forms.BOOLEAN and f["e2a73ff7"].options == ["Yes", "No"]
+    assert f["_systemfield_recording_consent"].options[0] == "Yes, I consent to be recorded"
+    assert f["2f76a575"].kind == forms.LOCATION
+    assert "AI Notetaker" in f["_systemfield_recording_consent"].description
+    with pytest.raises(forms.FormError):
+        forms.parse_ashby({"data": {"jobPosting": None}})
+
+
+def test_lever_form():
+    fields, captcha = forms.parse_lever((FIX / "lever_apply.html").read_text())
+    f = by_key(fields)
+    assert captcha
+    assert f["name"].required and f["resume"].kind == forms.FILE and not f["org"].required
+    assert f["urls[LinkedIn]"].label == "LinkedIn URL" and f["urls[LinkedIn]"].required
+    assert f["cards[3be47ae8][field1]"].label == "What is your current notice period?"
+    assert f["cards[3be47ae8][field0]"].options == ["Yes", "No"]
+    assert f["eeo[gender]"].options == ["Male", "Female", "Decline to self-identify"]
+    assert f["surveysResponses[6fedd15b][responses][field1]"].group == "eeo"
+    with pytest.raises(forms.FormError):
+        forms.parse_lever("<html><body>This job is no longer available</body></html>")
+
+
+# ---------------------------------------------------------------- rules
+
+def test_pick_options():
+    assert answers.pick(["Yes", "No"], True) == "Yes"
+    assert answers.pick(["Yes, I consent to be recorded", "Opt out of recording"], True) == "Yes, I consent to be recorded"
+    assert answers.pick(["Decline To Self Identify", "Female", "Male"], "decline") == "Decline To Self Identify"
+    assert answers.pick(["I don't wish to answer", "I am not a protected veteran"], "decline") == "I don't wish to answer"
+    assert answers.pick(["Male", "Female"], "decline") is None             # no decline option: no guess
+    assert answers.pick(["Sydney", "Singapore"], "singapore") == "Singapore"
+    assert answers.pick(["A", "B"], None) is None
+
+
+def test_bank_answers_greenhouse():
+    f = by_key(forms.parse_greenhouse(json.loads((FIX / "greenhouse_form.json").read_text())))
+    c = ctx()
+    got = {k: answers.answer_by_rule(v, c) for k, v in f.items()}
+    assert got["first_name"].value == "Jane" and got["first_name"].source == BANK
+    assert got["email"].value == "jane@example.com"
+    assert got["phone"].value == "+65 8000 0000"
+    assert got["resume"] == Answer("applications/x/CV.pdf", FILE_SRC)
+    assert got["cover_letter"].source == SKIP                              # optional, no letter
+    assert got["question_19772329004"].value == "https://linkedin.com/in/jane"
+    assert got["question_19772328004"].value == "https://github.com/jane"
+    # Sponsorship, in the job's own market (Singapore): yes, and always reviewed.
+    sp = got["question_19772332004"]
+    assert sp.value == "Yes" and sp.review
+    assert got["question_19255787008"].value == "I require employer sponsorship in Singapore"
+    assert got["question_19255788008"].value == "Singapore"
+    assert got["question_20871757004"].value == "I agree" and got["question_20871757004"].review
+    assert got["gender"].value == "Decline To Self Identify"
+    assert got["veteran_status"].value == "I don't wish to answer"
+    assert got["location"].value == "Singapore"
+    # Left to the model: languages, the APAC question, salary.
+    assert got["question_19772326004"] is None                            # None: the model may draft it
+    assert got["question_19772327004"] is None
+    assert got["question_20871752004"] is None and answers.is_salary(f["question_20871752004"])
+
+
+def test_null_in_bank_is_never_guessed():
+    b = bank(location={"city": None, "country": None})
+    b["self_identification"] = {**b["self_identification"], "gender": None}
+    b["work_authorization"] = {"United States": {"authorized": None, "sponsorship": None, "status": None}}
+    f = forms.Field("q", "Will you require visa sponsorship to work in the US?", required=True)
+    assert isinstance(answers.answer_by_rule(f, ctx("United States", bank=b)), answers.Missing)
+    loc = forms.Field("location", "Location", kind=forms.LOCATION, required=True)
+    assert isinstance(answers.answer_by_rule(loc, ctx(bank=b)), answers.Missing)
+    gender = forms.Field("gender", "Gender", kind=forms.SELECT, options=["Male", "Decline"], group="eeo")
+    assert answers.answer_by_rule(gender, ctx(bank=b)).source == SKIP      # optional: left blank
+    gender.required = True
+    assert isinstance(answers.answer_by_rule(gender, ctx(bank=b)), answers.Missing)  # required: goes to you
+    # A bank fact that is empty goes to you, never to the model.
+    client = FakeClient({"location": {"answer": "Singapore", "grounded_in": "bank"}})
+    form = forms.Form("greenhouse", "u", [loc, gender])
+    got, _ = packet.answer_form(form, {"url": "u", "market": "Singapore", "cv": "c.pdf"}, SOURCE, b, client)
+    assert client.asked == [] and got["location"] == (None, "empty in the answer bank")
+
+
+def test_country_named_in_question_wins_over_market():
+    f = forms.Field("q", "Are you legally eligible to work in Canada?", kind=forms.BOOLEAN,
+                    options=["Yes", "No"], required=True)
+    a = answers.answer_by_rule(f, ctx("Singapore"))
+    assert a.value == "Yes" and a.note == "Canada"
+    without = forms.Field("q", "Are you currently authorized to work in Canada without the need for visa sponsorship?",
+                          kind=forms.BOOLEAN, options=["Yes", "No"])
+    assert answers.answer_by_rule(without, ctx("Singapore")).value == "Yes"
+
+
+def test_lever_rules():
+    f = by_key(forms.parse_lever((FIX / "lever_apply.html").read_text())[0])
+    c = ctx("Canada")
+    assert answers.answer_by_rule(f["name"], c).value == "Jane Doe"
+    assert answers.answer_by_rule(f["cards[3be47ae8][field0]"], c).value == "No"   # no sponsorship in Canada
+    assert answers.answer_by_rule(f["cards[3be47ae8][field1]"], c).value == "Immediately"
+    assert answers.answer_by_rule(f["cards[3be47ae8][field3]"], c).value == "Yes"  # relocate: true
+    assert answers.answer_by_rule(f["eeo[gender]"], c).value == "Decline to self-identify"
+    assert answers.answer_by_rule(f["surveysResponses[6fedd15b][responses][field1]"], c).value == "Prefer not to say"
+
+
+# ---------------------------------------------------------------- model answers are checked
+
+def test_model_answers_checked():
+    sel = forms.Field("s", "Are you based in APAC?", kind=forms.SELECT, options=["Yes", "No"], required=True)
+    txt = forms.Field("t", "Why us?", kind=forms.LONG_TEXT)
+    pay = forms.Field("p", "What are your salary expectations?", required=True)
+    nums = draft.allowed_numbers(SOURCE, bank(), {"text": "5+ years required"})
+    ok, _ = draft.check(sel, {"answer": "Yes", "grounded_in": "bank", "note": "lives in Singapore"}, nums)
+    assert ok.value == "Yes" and ok.source == WRITTEN and ok.review
+    bad, why = draft.check(sel, {"answer": "Sure", "grounded_in": "bank"}, nums)
+    assert bad is None and "not one of the options" in why
+    good, _ = draft.check(txt, {"answer": "I cut latency 40% at Acme.", "grounded_in": "cv"}, nums)
+    assert good.value.startswith("I cut")
+    invented, why = draft.check(txt, {"answer": "I have 5 years of experience.", "grounded_in": "cv"}, nums)
+    assert invented is None and "5" in why                                 # the posting's number, not his
+    est, _ = draft.check(pay, {"answer": "SGD 8,000 per month", "grounded_in": "estimate", "note": "band midpoint"}, nums)
+    assert est.source == ESTIMATE and est.review
+    none, why = draft.check(txt, {"answer": "", "grounded_in": "none", "note": "no languages in the CV"}, nums)
+    assert none is None and why == "no languages in the CV"
+    sneaky, why = draft.check(txt, {"answer": "Pay me well", "grounded_in": "estimate"}, nums)
+    assert sneaky is None
+
+
+def test_eeo_never_goes_to_model():
+    assert "self_identification" not in draft._bank_for_model(bank())
+
+
+# ---------------------------------------------------------------- packets end to end
+
+class FakeClient:
+    """Answers every question it is asked about with a canned reply."""
+    def __init__(self, replies):
+        self.replies, self.asked = replies, []
+        self.messages = self
+
+    def create(self, **params):
+        qs = json.loads(params["messages"][0]["content"].split("<questions>\n")[1].split("\n</questions>")[0])
+        self.asked += [q["key"] for q in qs]
+        items = [{"key": q["key"], "choices": [], "note": "", **self.replies.get(q["key"], {"answer": "", "grounded_in": "none"})}
+                 for q in qs]
+        return {"stop_reason": "end_turn", "model": draft.MODEL,
+                "content": [{"type": "text", "text": json.dumps({"answers": items})}],
+                "usage": {"input_tokens": 1000, "output_tokens": 200}}
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    for name, value in {"HOME": tmp_path, "DATA_DIR": tmp_path / "data", "PROFILE_DIR": tmp_path / "profile",
+                        "JOBS_CSV": tmp_path / "data" / "jobs.csv", "SEEN_CSV": tmp_path / "data" / "seen.csv",
+                        "BOARDS_CSV": tmp_path / "data" / "boards.csv",
+                        "CV_SOURCE_PATH": tmp_path / "profile" / "cv_source.yaml"}.items():
+        monkeypatch.setattr(config, name, value)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "profile").mkdir()
+    return tmp_path
+
+
+def test_packet_statuses(home):
+    gh = forms.Form("greenhouse", "https://job-boards.greenhouse.io/a/jobs/1",
+                    forms.parse_greenhouse(json.loads((FIX / "greenhouse_form.json").read_text())))
+    job = {"url": "https://job-boards.greenhouse.io/a/jobs/1", "company": "A", "role": "Eng",
+           "market": "Singapore", "cv": "applications/a/CV.pdf"}
+    client = FakeClient({
+        "question_19772326004": {"answer": "", "grounded_in": "none", "note": "no languages in the CV source"},
+        "question_19772327004": {"answer": "Yes", "grounded_in": "bank"},
+        "question_20871752004": {"answer": "SGD 7,500 monthly", "grounded_in": "estimate"},
+    })
+    got, usage = packet.answer_form(gh, job, SOURCE, bank(), client)
+    assert set(client.asked) == {"question_19772326004", "question_19772327004", "question_20871752004"}
+    p = packet.build(job, gh, got, [])
+    assert p["status"] == packet.NEEDS_YOU
+    assert [o["label"] for o in p["open"]] == ["What languages are you fluent in?"]
+    assert usage and usage[0]["output"] == 200
+    # Once that question is answered, the packet goes to review.
+    client.replies["question_19772326004"] = {"answer": "English", "grounded_in": "cv"}
+    got, _ = packet.answer_form(gh, job, SOURCE, bank(), client)
+    assert packet.build(job, gh, got, [])["status"] == packet.REVIEW
+    # Without the model, every non-bank required question stays open.
+    got, _ = packet.answer_form(gh, job, SOURCE, bank(), None)
+    assert len(packet.build(job, gh, got, [])["open"]) == 3
+    assert packet.build(job, None, {}, ["portal not covered: apply by hand"])["status"] == packet.BY_HAND
+
+
+def test_candidates_and_bank_refresh(home):
+    store.append_jobs([
+        {"company": "Ready", "role": "Eng", "url": "https://jobs.lever.co/ready/1", "cv": "applications/r/CV.pdf"},
+        {"company": "NoCV", "role": "Eng", "url": "https://jobs.lever.co/nocv/1"},
+        {"company": "Done", "role": "Eng", "url": "https://jobs.lever.co/done/1", "cv": "applications/d/CV.pdf",
+         "applied": "yes"},
+    ])
+    rows = store.read_jobs()
+    assert [r["company"] for r in packet.candidates(rows, "h1")] == ["Ready"]
+    ready = rows[0]
+    packet.save(packet.build(ready, forms.Form("lever", "u", [forms.Field("x", "Q?", required=True)]),
+                             {}, [], "h1"))
+    assert packet.candidates(rows, "h1") == []                             # waiting on you, bank unchanged
+    assert [r["company"] for r in packet.candidates(rows, "h2")] == ["Ready"]  # bank changed: rebuild

@@ -101,3 +101,29 @@ def test_snapshot_keeps_archived_applied_history(data):
         [("Old", "yes", "rejected", "2026-11-01", "archive/old_r/CV.pdf")]
     assert "why" not in hist[0]
     assert {j["id"] for j in doc["jobs"]} == {ids["Acme"], tracker.job_id("https://x.example/old")}
+
+
+def test_silent_applications_count_as_no_response(data):
+    import csv as _csv
+    from datetime import date
+    arch = data / "data" / "archive"
+    arch.mkdir()
+    cols = store.COLUMNS + ["archived", "folder"]
+    def row(company, archived, status):
+        return {"company": company, "role": "Eng", "url": f"https://jobs.lever.co/{company}/1",
+                "status": status, "applied": "yes", "archived": archived}
+    with open(arch / "applied.csv", "w", encoding="utf-8", newline="") as f:
+        w = _csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
+        w.writeheader()
+        w.writerows([row("old", "2026-11-01", "new"), row("edge", "2026-11-18", ""),
+                     row("recent", "2026-12-01", "new"), row("replied", "2026-10-01", "interview"),
+                     row("undated", "", "new")])
+    changed = tracker.mark_silent(today=date(2026, 12, 18))
+    assert [c["company"] for c in changed] == ["old", "edge"]
+    got = {r["company"]: r["status"] for r in rows(arch / "applied.csv")}
+    assert got == {"old": "no_response", "edge": "no_response", "recent": "new",
+                   "replied": "interview", "undated": "new"}
+    assert tracker.mark_silent(today=date(2026, 12, 18)) == []                  # idempotent
+    # A late reply still wins over the 30-day rule.
+    tracker.apply_outcomes([{"id": tracker.job_id("https://jobs.lever.co/old/1"), "status": "interview"}])
+    assert {r["company"]: r["status"] for r in rows(arch / "applied.csv")}["old"] == "interview"

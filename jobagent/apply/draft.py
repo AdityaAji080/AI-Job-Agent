@@ -1,0 +1,138 @@
+"""The questions the answer bank can't settle, answered by the model in one request per job.
+
+The model sees the questions, the posting, the CV source and the answer bank, and must
+answer only from them. A question it can't ground comes back empty and goes to you.
+Its answers are checked here before they reach a packet:
+
+  - a choice must be one of the form's own options, word for word;
+  - a written answer may use only numbers that appear in the CV source or the bank;
+  - a salary figure is labelled an estimate and always shown to you.
+"""
+from __future__ import annotations
+
+import json
+
+import yaml
+
+from ..cv import content, llm
+from .answers import ESTIMATE, WRITTEN, Answer, is_salary
+from .forms import BOOLEAN, MULTI, SELECT, Field
+
+MODEL = llm.REVIEW_MODEL
+MAX_TOKENS = 6000
+ANSWER_WORDS = 150
+
+SCHEMA = llm._obj({"answers": {"type": "array", "items": llm._obj({
+    "key": llm._STR,
+    "answer": {"type": "string", "description": "The answer; for a choice, one option copied exactly. "
+                                                "Empty when it can't be answered from the material."},
+    "choices": {"type": "array", "items": llm._STR,
+                "description": "For a multi-select only: the options chosen, copied exactly"},
+    "grounded_in": {"type": "string", "enum": ["cv", "bank", "posting", "estimate", "none"]},
+    "note": {"type": "string", "description": "One short line: what the answer rests on, or why it is empty"},
+})}})
+
+SYSTEM = """You fill in job application questions for one candidate. A person reviews every \
+answer before anything is sent, and anything you can't support goes back to them, so an \
+empty answer is always better than a guess.
+
+Rules:
+- Use only facts in <cv_source> and <answer_bank>, and what the posting says about the job. \
+Never invent employers, dates, numbers, skills, languages, people or personal circumstances.
+- For a choice question (options listed), answer with one option copied exactly; for a \
+multi-select, list the chosen options in `choices`.
+- Yes/no questions about legal status, sponsorship, background, convictions or contracts: \
+answer only if the answer bank states it; otherwise leave it empty.
+- Free-text questions ("Why this company?", "Tell us about a project"): first person, plain, \
+specific to this job, at most {words} words unless the question asks for less. Use the CV \
+source's own facts and numbers only.
+- Salary expectation: when the posting states a range, give a figure inside it, near the \
+middle; otherwise a reasonable figure for this role, level and city in the local currency \
+and period the question implies. Mark it grounded_in "estimate" and say the basis in `note`.
+- If a question asks about something not covered (a language level, a certification, a \
+personal preference), leave the answer empty with grounded_in "none".
+
+<cv_source>
+{source}
+</cv_source>
+
+<answer_bank>
+{bank}
+</answer_bank>"""
+
+
+def _field_block(f: Field) -> dict:
+    d = {"key": f.key, "question": f.label, "type": f.kind, "required": f.required}
+    if f.options:
+        d["options"] = f.options
+    if f.description:
+        d["help"] = f.description[:600]
+    return d
+
+
+def request(source: dict, bank: dict, posting: dict, fields: list[Field]) -> dict:
+    system = SYSTEM.format(words=ANSWER_WORDS, source=llm.source_text(source),
+                           bank=yaml.safe_dump(_bank_for_model(bank), sort_keys=False, allow_unicode=True))
+    user = (llm._posting_block(posting) + "\n\n<questions>\n"
+            + json.dumps([_field_block(f) for f in fields], indent=1, ensure_ascii=False)
+            + "\n</questions>\n\nAnswer every question by its key.")
+    return {"model": MODEL, "max_tokens": MAX_TOKENS,
+            "system": [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            "messages": [{"role": "user", "content": user}],
+            "output_config": llm._json_output(SCHEMA)}
+
+
+def _bank_for_model(bank: dict) -> dict:
+    """Self-identification answers never go to the model: rules handle them exactly."""
+    return {k: v for k, v in (bank or {}).items() if k != "self_identification"}
+
+
+def check(f: Field, item: dict, allowed_numbers: set[str]) -> tuple[Answer | None, str]:
+    """A model answer as an Answer, or (None, why it was refused)."""
+    grounded = item.get("grounded_in") or "none"
+    note = (item.get("note") or "").strip()
+    if grounded == "none":
+        return None, note or "no grounded answer"
+    if f.kind == MULTI:
+        chosen = [c for c in item.get("choices") or [] if c]
+        bad = [c for c in chosen if c not in f.options]
+        if not chosen or bad:
+            return None, f"choices not among the options: {bad or chosen}"
+        return Answer(chosen, WRITTEN, True, note), ""
+    value = (item.get("answer") or "").strip()
+    if not value:
+        return None, note or "empty answer"
+    if f.kind in (SELECT, BOOLEAN) and value not in f.options:
+        return None, f"{value!r} is not one of the options"
+    if is_salary(f) or grounded == "estimate":
+        if not is_salary(f):
+            return None, "only salary questions may be estimated"
+        return Answer(value, ESTIMATE, True, note or "estimate"), ""
+    if f.kind not in (SELECT, BOOLEAN):
+        if len(value.split()) > ANSWER_WORDS * 1.2:
+            return None, f"answer runs {len(value.split())} words"
+        extra = sorted(content.numbers(value) - allowed_numbers)
+        if extra:
+            return None, f"numbers not in the CV source or answer bank: {', '.join(extra)}"
+    return Answer(value, WRITTEN, True, note), ""
+
+
+def allowed_numbers(source: dict, bank: dict, posting: dict) -> set[str]:
+    # Not the posting's numbers: "5+ years" there must never become a claim about you.
+    text = yaml.safe_dump(source, allow_unicode=True) + yaml.safe_dump(bank or {}, allow_unicode=True)
+    return content.numbers(text) | content.numbers(posting.get("company", ""))
+
+
+def answer(client, source: dict, bank: dict, posting: dict, fields: list[Field]) -> tuple[dict, list[dict]]:
+    """{key: Answer or (None, reason)} for the given fields, and the request's usage."""
+    if not fields:
+        return {}, []
+    replies, usage = llm.send(client, request(source, bank, posting, fields))
+    data = llm.reply_json(replies[-1])
+    by_key = {i.get("key"): i for i in data.get("answers") or [] if isinstance(i, dict)}
+    nums = allowed_numbers(source, bank, posting)
+    out = {}
+    for f in fields:
+        item = by_key.get(f.key)
+        out[f.key] = check(f, item, nums) if item else (None, "the model skipped it")
+    return out, usage
