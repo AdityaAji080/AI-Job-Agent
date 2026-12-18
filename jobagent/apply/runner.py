@@ -44,6 +44,8 @@ CONFIRMED = re.compile(r"thank(s| you) for (your )?appl|application (has been |w
                        r"application (is |was )?(complete|sent)|thank(s| you) for (submitting|your submission)", re.I)
 # The site turned the automatic submit down (Ashby's verification check): nothing was sent.
 REFUSED = re.compile(r"error verifying your application|couldn.?t verify (that )?you|verification failed", re.I)
+# The address the site moves to once an application is in (Greenhouse: .../confirmation).
+SUCCESS_URL = re.compile(r"/(confirmation|thank[-_]?you|thanks|success|application[-_]?submitted)(\b|/|\?|$)", re.I)
 SUCCESS_BLOCKS = "[class*='application-form-success'], [class*='success-container'], [data-testid*='success' i]"
 CAPTCHA_FRAMES = "iframe[src*='hcaptcha'], iframe[src*='recaptcha/api2/bframe'], iframe[src*='recaptcha/enterprise/bframe'], iframe[title*='challenge' i]"
 
@@ -130,7 +132,7 @@ def same(wanted, got, kind: str) -> bool:
     if kind == LOCATION:
         # Location pickers show the place they matched: "Kingston, ON, Canada" for "Kingston, Ontario, Canada".
         first = _norm(str(wanted).split(",")[0])
-        return bool(first) and first in _norm(got)
+        return bool(first) and any(name in _norm(got) for name in city_names(first))
     w, g = _norm(wanted), _norm(got)
     if kind in (TEXT, LONG_TEXT) and w.startswith("https://") and not g.startswith("http"):
         g = "https://" + g
@@ -177,7 +179,7 @@ def best_option(options: list[str], value: str, kind: str = SELECT) -> int | Non
         scored = []
         for i, t in enumerate(texts):
             bits = [b.strip() for b in t.split(",")]
-            if not bits or bits[0] != city:
+            if not bits or bits[0] not in city_names(city):
                 continue
             hits = sum(1 for b in bits[1:] if _place_hit(b, extra))
             if rest and not hits:
@@ -199,6 +201,19 @@ def best_option(options: list[str], value: str, kind: str = SELECT) -> int | Non
     return max(scored)[1] if scored else None
 
 
+# Cities known by two names: a place list may use either.
+CITY_ALIASES = [{"trivandrum", "thiruvananthapuram"}, {"bangalore", "bengaluru"}, {"bombay", "mumbai"},
+                {"madras", "chennai"}, {"calcutta", "kolkata"}, {"cochin", "kochi"}, {"gurgaon", "gurugram"}]
+
+
+def city_names(city: str) -> set[str]:
+    c = _norm(city)
+    for group in CITY_ALIASES:
+        if c in group:
+            return set(group)
+    return {c}
+
+
 def location_searches(place: str) -> list[str]:
     """What to type into a place search, widest first: "Bedford", then "Bedford, Nova Scotia",
     the whole place, and "Bedford Canada", for when the first suggestions are a same-named
@@ -206,10 +221,25 @@ def location_searches(place: str) -> list[str]:
     parts = [x.strip() for x in str(place).split(",") if x.strip()]
     if not parts:
         return []
-    out = [parts[0]]
+    # the city's other name ("Thiruvananthapuram" for "Trivandrum") comes second: some place
+    # lists know only one of them, and every search that finds nothing costs seconds
+    others = [o.title() for o in sorted(city_names(parts[0]) - {_norm(parts[0])})]
+    out = [parts[0]] + others
     if len(parts) > 1:
         out += [", ".join(parts[:2]), ", ".join(parts), f"{parts[0]} {parts[-1]}"]
+        out += [f"{name}, {parts[1]}" for name in others]
     return list(dict.fromkeys(out))
+
+
+def number_answer(text: str) -> str | None:
+    """The number to put in a number-only box: the first number in the answer, or 0 when
+    the answer means none at all ("Immediately" for a notice period in months)."""
+    m = re.search(r"\d[\d,]*(\.\d+)?", str(text))
+    if m:
+        return m.group(0).replace(",", "")
+    if re.search(r"immediate|asap|as soon|right away|^\s*now\s*$|^\s*none\s*$|no notice", str(text), re.I):
+        return "0"
+    return None
 
 
 # ---------------------------------------------------------------- the browser
@@ -223,6 +253,7 @@ class Page:
         self.page = page
         self.portal = portal
         self.entered: dict[str, str] = {}   # field key -> what was typed instead (a date for "Immediately")
+        self.start_url = ""                 # the form's own address, set before Submit
 
     # ------------------------------------------------------------ finding
 
@@ -351,10 +382,10 @@ class Page:
             text = datetime.now().strftime("%Y-%m-%d" if el.get_attribute("type") == "date" else "%m/%d/%Y")
             self.entered[f["key"]] = text
         if (el.get_attribute("type") or "") == "number":
-            m = re.search(r"\d[\d,]*(\.\d+)?", text)
-            if not m:
+            num = number_answer(text)
+            if num is None:
                 return "number field: the answer has no number"
-            text = m.group(0).replace(",", "")
+            text = num
             self.entered[f["key"]] = text
         limit = el.get_attribute("maxlength")
         if limit and limit.isdigit() and len(text) > int(limit):
@@ -554,6 +585,8 @@ class Page:
             pass
         for pg in pages:
             try:
+                if SUCCESS_URL.search(pg.url) and not SUCCESS_URL.search(self.start_url or ""):
+                    return True
                 if pg.locator(SUCCESS_BLOCKS).count():
                     return True
                 if CONFIRMED.search(pg.inner_text("body")):
@@ -561,6 +594,55 @@ class Page:
             except Exception:  # noqa: BLE001
                 continue
         return False
+
+    def fill_education(self, schools: list[dict]) -> list[FieldResult]:
+        """Greenhouse's education section (School, Degree, Discipline, start and end year),
+        which the posting's question list doesn't include: entry i from the bank's
+        education.schools[i], each dropdown taking the first wording it offers."""
+        out: list[FieldResult] = []
+        page = self.page
+        for i, sch in enumerate(schools):
+            if not page.locator(f"[id='school--{i}']").count():
+                break
+            for name in ("school", "degree", "discipline"):
+                el = page.locator(f"[id='{name}--{i}']")
+                wordings = sch.get(name)
+                wordings = [str(w) for w in (wordings if isinstance(wordings, list) else [wordings]) if w]
+                if not el.count() or not wordings:
+                    continue
+                label = f"{name.title()} ({i + 1})"
+                note, got = "no option matching any of " + ", ".join(repr(w) for w in wordings), ""
+                for w in wordings:
+                    try:
+                        n, picked = self._combobox(el.first, [w], SELECT)
+                    except Exception as e:  # noqa: BLE001
+                        n, picked = f"{type(e).__name__}", []
+                    if not n and picked:
+                        note, got = "", picked[0]
+                        break
+                out.append(FieldResult(f"{name}--{i}", label, wordings[0], got=got, ok=not note, note=note))
+            for when in ("start", "end"):
+                year = sch.get(f"{when}_year")
+                if not year:
+                    continue
+                el = page.locator(f"input[id*='{when}'][id*='year'][id$='--{i}'], select[id*='{when}'][id*='year'][id$='--{i}']")
+                if not el.count():
+                    continue
+                el = el.first
+                note = ""
+                try:
+                    tag = el.evaluate("e => e.tagName.toLowerCase()")
+                    if tag == "select":
+                        el.select_option(label=str(year))
+                    elif (el.get_attribute("role") or "") == "combobox":
+                        note, _ = self._combobox(el, [str(year)], SELECT)
+                    else:
+                        el.fill(str(year))
+                except Exception as e:  # noqa: BLE001
+                    note = f"couldn't fill: {type(e).__name__}"
+                out.append(FieldResult(el.get_attribute("id") or f"{when}-year--{i}", f"{when.title()} year ({i + 1})",
+                                       str(year), got=str(year) if not note else "", ok=not note, note=note))
+        return out
 
     def refused(self) -> bool:
         try:
@@ -609,6 +691,18 @@ def unknown_required(page, fields: list[dict]) -> list[str]:
 
 
 # ---------------------------------------------------------------- one job
+
+def _education() -> list[dict]:
+    """The bank's education.schools (profile/answers.yaml)."""
+    try:
+        import yaml
+
+        from .packet import bank_path
+        bank = yaml.safe_load(bank_path().read_text(encoding="utf-8")) or {}
+    except Exception:  # noqa: BLE001
+        return []
+    return list(((bank.get("education") or {}).get("schools")) or [])
+
 
 FORM_READY = "form, input[type=file], [data-field-path], .application-form"
 
@@ -685,8 +779,20 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
     if bad:
         res.problems.append(f"{len(bad)} field(s) didn't read back as approved: "
                             + "; ".join(r.label[:60] for r in bad[:6]))
+    edu: list[FieldResult] = []
+    if p.get("portal") == "greenhouse" and page.locator("[id='school--0']").count():
+        edu = form.fill_education(_education())
+        res.fields.extend(edu)
+        if not edu:
+            res.problems.append("education section: no schools in the answer bank")
+        elif any(not r.ok for r in edu):
+            res.problems.append("education didn't take: " + "; ".join(r.label for r in edu if not r.ok))
+    done = {_norm(r.label.split(" (")[0]) for r in edu if r.ok}
     extra = [e for e in unknown_required(page, p.get("fields") or [])
-             if not (_norm(e) == "country" and page.locator("fieldset.phone-input").count())]
+             if not (_norm(e) == "country" and page.locator("fieldset.phone-input").count())
+             and not (edu and re.search(r"school|degree|discipline|start|end|year|month", e, re.I)
+                      and all(r.ok for r in edu))
+             and _norm(e) not in done]
     if extra:
         res.problems.append("required questions not in the packet: " + "; ".join(e[:60] for e in extra[:5]))
     shots.mkdir(parents=True, exist_ok=True)
@@ -716,8 +822,12 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
         res.problems.append("no submit button found")
         res.status = STOPPED
         return res
+    form.start_url = page.url
+    saw_captcha = False
     try:
-        button.click(timeout=10000)
+        # no_wait_after: don't sit up to 30 s waiting for the page to settle; the loop below
+        # looks for the confirmation twice a second.
+        button.click(timeout=10000, no_wait_after=True)
     except Exception as e:  # noqa: BLE001  (something covers the button)
         res.problems.append(f"couldn't press Submit ({type(e).__name__})")
         res.status = STOPPED
@@ -726,7 +836,7 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
     deadline = time.time() + 40
     while time.time() < deadline:
         try:
-            page.wait_for_timeout(1000)
+            page.wait_for_timeout(500)
         except Exception:  # noqa: BLE001  (the window was closed)
             res.problems.append("the window closed before a confirmation showed")
             res.status = STOPPED
@@ -740,10 +850,8 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
             res.status = STOPPED
             return res
         if form.captcha_showing():
-            res.problems.append("captcha after submit")
-            res.status = STOPPED
-            return _hand_over(page, form, res, wait_for_you, log)
-    res.problems.append("no confirmation after submitting")
+            saw_captcha = True      # keep looking: a captcha frame can flash up as the page changes
+    res.problems.append("captcha after submit" if saw_captcha else "no confirmation after submitting")
     res.status = STOPPED
     return _hand_over(page, form, res, wait_for_you, log)
 

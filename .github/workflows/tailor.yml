@@ -33,6 +33,9 @@ jobs:
   tailor:
     runs-on: ubuntu-latest
     timeout-minutes: 330
+    permissions:
+      contents: read
+      actions: write        # to rebuild packets once a letter a form requires is written
     env:
       JOBAGENT_HOME: private
     steps:
@@ -90,3 +93,9 @@ jobs:
             git commit -m "Tailored CVs $(date -u +%Y-%m-%d)"
             git push
           fi
+
+      - name: Rebuild the packets of jobs that just got a letter
+        if: inputs.urls != '' && inputs.letter
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run packets.yml --ref "${{ github.ref_name }}"

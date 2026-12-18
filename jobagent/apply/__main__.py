@@ -1,5 +1,6 @@
 """python -m jobagent.apply prepare [--max N] [--no-model]
 python -m jobagent.apply run [--submit] [--max N] [--job ID ...] [--show] [--wait MIN]
+python -m jobagent.apply letters-wanted   # posting URLs whose form requires a letter none was written for
 
 Reads the application form of each job whose CV is ready and writes a packet of proposed
 answers to data/packets/. Needs ANTHROPIC_API_KEY unless --no-model is given (then every
@@ -33,7 +34,11 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--profile", help="browser profile folder to keep between runs")
     r.add_argument("--keep-html", action="store_true", help="also save each filled page's HTML (for fixing the runner)")
     r.add_argument("--dry-run-only", action="store_true", help="refuse --submit (for automation that must never send)")
+    sub.add_parser("letters-wanted", help="URLs of jobs whose form requires a cover letter none was written for")
     args = ap.parse_args(argv)
+    if args.cmd == "letters-wanted":
+        print(" ".join(packet.letters_wanted()))
+        return
     if args.cmd == "run":
         from pathlib import Path
 
