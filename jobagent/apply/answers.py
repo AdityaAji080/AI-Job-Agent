@@ -180,6 +180,8 @@ def _rules() -> list[Rule]:
 
     def auth(f, ctx):
         c = country_in(f.label + " " + f.description, ctx["market"])
+        if not c and re.search(r"where you.?(re| are) (based|located)|where you (live|reside)", f.label, re.I):
+            c = _by_market(_bank(ctx["bank"], "location", "country"), "default") or ""
         entry = _bank(ctx["bank"], "work_authorization", c) if c else None
         if not entry:
             return Missing(f"no work authorisation entry for {c or 'this country'}")
@@ -187,6 +189,10 @@ def _rules() -> list[Rule]:
         authorised = re.search(r"authori[sz]ed|eligible|legally|right to work|permitted", f.label, re.I)
         if f.kind in (SELECT, MULTI) and len(f.options) > 2:
             # "Which best describes your work status?": the bank's status words.
+            for wanted in [entry.get("status"), *(entry.get("aliases") or [])]:
+                got = _fit(f, wanted, BANK, True, c)
+                if isinstance(got, Answer):
+                    return got
             return _fit(f, entry.get("status"), BANK, True, c)
         if sponsorship and not (authorised and "without" in f.label.lower()):
             return _fit(f, entry.get("sponsorship"), BANK, True, c)
@@ -241,6 +247,33 @@ def _rules() -> list[Rule]:
             return _fit(f, _url(v), CV) if v else (MISSING if f.required else Answer("", SKIP))
         return h
 
+    def address(key):
+        def h(f, ctx):
+            entry = _by_market(_bank(ctx["bank"], "address"), ctx["market"])
+            v = entry.get(key) if isinstance(entry, dict) else None
+            if not v and key == "line2":
+                return Answer("", SKIP)
+            if not v:
+                return Missing(f"no {ctx['market'] or 'default'} address {key.replace('_', ' ')} in the bank") if f.required else Answer("", SKIP)
+            return _fit(f, v, BANK)
+        return h
+
+    def language_level(f, ctx):
+        """"Your level of French?": from the bank's languages; "none" for a language it doesn't list."""
+        spoken = _bank(ctx["bank"], "languages")
+        m = re.search(r"(?:level|proficiency)\b.{0,20}?\b(?:of|in)\s+(\w+)", f.label, re.I)
+        if not spoken or not m:
+            return None
+        lang = m.group(1).lower()
+        if lang in str(spoken).lower():
+            return None  # spoken: the model maps the bank's words to the form's options
+        if f.kind in (SELECT, MULTI, BOOLEAN) and f.options:
+            none = [o for o in f.options if re.search(r"\bno(ne| proficiency)?\b|don.?t speak|not at all|cannot", o, re.I)]
+            if len(none) == 1:
+                return Answer([none[0]] if f.kind == MULTI else none[0], BANK, note=f"your bank lists no {m.group(1)}")
+            return None
+        return Answer("None", BANK, note=f"your bank lists no {m.group(1)}")
+
     return [
         (R(r"^(legal )?first name|^given name"), lambda f, ctx: _fit(f, _bank(ctx["bank"], "name", "first") or (name(ctx)[:1] or [None])[0], BANK)),
         (R(r"^(legal )?last name|^surname|^family name"), lambda f, ctx: _fit(f, _bank(ctx["bank"], "name", "last"), BANK)),
@@ -251,26 +284,38 @@ def _rules() -> list[Rule]:
         (R(r"resume|\bcv\b|cover letter"), lambda f, ctx: files(f, ctx) if f.kind == FILE else None),
         (R(r"linked ?in"), link("linkedin")),
         (R(r"git ?hub|gitlab"), link("github")),
-        (R(r"^(personal )?(website|portfolio)( url)?$"), link("website")),
+        (R(r"^(personal )?(website|portfolio)(\s*(/|or)\s*(website|portfolio))?\s*(url|link)?$"), link("website")),
         (R(r"^twitter|^x url"), lambda f, ctx: MISSING if f.required else Answer("", SKIP)),
-        (R(r"sponsor|authori[sz]ed to work|eligible to work|legally|right to work|work permit|work(ing)? (status|rights)|visa"), _as_base(auth)),
+        (R(r"sponsor|authori[sz]ed to work|eligible to work|legally|right to work|work permit|work(ing)? (status|rights)|work eligibility|visa"), _as_base(auth)),
+        (R(r"address line 2|apartment|suite"), address("line2")),
+        (R(r"address line 1|street address|^(home |mailing |residential )?address$"), address("line1")),
+        (R(r"^city$|^town$|^city/town$"), address("city")),
+        (R(r"^state\b|state/province|\bprovince\b|\bterritory\b"), address("province")),
+        (R(r"postal|zip ?code|post ?code"), address("postal_code")),
         (R(r"notice period"), _as_base(bank("availability", "notice_period"))),
         (R(r"start date|earliest.*start|when can you start|available to start"), _as_base(bank("availability", "start_date"))),
         (R(r"relocat"), _as_base(lambda f, ctx: _fit(f, _by_market(_bank(ctx["bank"], "relocation"), ctx["market"]), BANK))),
         (R(r"how did you (hear|find)|where did you (hear|find)|referr?al source|^source$"), _as_base(bank("how_heard"))),
         (R(r"current(ly)? (company|employer)|^org$"), _as_base(bank("current_employer"))),
-        (R(r"(current|base) salary(?! currency)"), _as_base(bank("current_salary", review=True))),
+        (R(r"(salary|bonus) currency"), bank("past_compensation", "currency", review=True)),
+        (R(r"last bonus|previous bonus|most recent bonus"), bank("past_compensation", "last_bonus", review=True)),
+        (R(r"deferred compensation|claw ?back"), bank("past_compensation", "deferred", review=True)),
+        (R(r"other (salary|compensation) components"), _as_base(bank("past_compensation", "other", review=True))),
+        (R(r"(previous|last|most recent|prior) (base )?(salary|compensation|pay)"), _as_base(bank("past_compensation", "base", review=True))),
+        (R(r"^(?!.*(desired|expect)).*(current|base) salary(?! currency)"), _as_base(bank("current_salary", review=True))),
         (R(r"recording consent|consent to be recorded|record(ing)? (of )?(the |your )?interview"), bank("consents", "interview_recording")),
         (R(r"background check"), bank("consents", "background_check", review=True)),
         (R(r"convict|criminal"), bank("legal", "criminal_record", review=True)),
-        (R(r"non-?compete|restrictive covenant"), bank("legal", "non_compete", review=True)),
+        (R(r"non-?compete|restrictive covenant|post-?employment restriction"), bank("legal", "non_compete", review=True)),
         (R(r"18 years|age of 18|legal age"), bank("legal", "over_18")),
         (R(r"(ever|previously|currently or have you ever)\b.{0,40}\b(employed|worked)|former\b.{0,40}\bemployee"), worked_here),
+        (R(r"partner or reseller|reseller|work for a competitor"), bank("legal", "works_for_partner_or_competitor", review=True)),
         (R(r"relative|family member|close (personal )?relationship"), bank("legal", "relatives_at_company", review=True)),
         (R(r"secondary employment|outside (employment|business)|advisory (role|position)|moonlight"),
          bank("legal", "secondary_employment", review=True)),
         (R(r"highest (diploma|qualification|degree|level of education)"), bank("education", "highest")),
         (R(r"graduat(ion|ed) (year|date)|year of graduation"), bank("education", "graduation_year")),
+        (R(r"(level|proficiency)\b.{0,20}\b(of|in) (?!english)[a-z]+"), language_level),
         (R(r"(?<!programming )languages?\b.{0,30}\b(speak|fluent)|spoken languages?|fluent in"), _as_base(bank("languages"))),
         (R(r"\b(on-?site|in-office|in office|hybrid|remote)\b.{0,60}\b(comfortable|open|okay|ok|willing|able)\b|\b(comfortable|open|okay|willing|able)\b.{0,60}\b(on-?site|in-office|in office|hybrid|remote)\b"),
          lambda f, ctx: _fit(f, all((_bank(ctx["bank"], "work_arrangement") or {}).get(k) for k in ("onsite", "hybrid", "remote"))
@@ -287,7 +332,7 @@ def _rules() -> list[Rule]:
         (R(r"visible minority"), eeo("visible_minority")),
         (R(r"indigenous|aboriginal|first nations"), eeo("indigenous")),
         (R(r"privacy|data (processing|protection)|i (agree|acknowledge)|\bterms\b"), bank("consents", "privacy_policy", review=True)),
-        (R(r"^(current )?location$|where are you (currently )?(based|located)|city of residence|permanently reside|currently reside"),
+        (R(r"^(current )?location$|where are you (currently )?(based|located)|currently located|city of residence|permanently reside|currently reside"),
          _as_base(lambda f, ctx: _fit(f, _loc(ctx, "city") if f.kind != SELECT else _loc(ctx, "country") or _loc(ctx, "city"), BANK))),
     ]
 
@@ -313,4 +358,4 @@ def answer_by_rule(f: Field, ctx: dict) -> Answer | Missing | None:
 
 def is_salary(f: Field) -> bool:
     return bool(re.search(r"salary|compensation|pay (expectation|range)|expected (pay|ctc)|\bctc\b", f.label, re.I)) \
-        and not re.search(r"current|base salary currency|last bonus", f.label, re.I)
+        and not re.search(r"current|currency|bonus|previous|prior|most recent|\blast\b|other (salary|compensation)|deferred", f.label, re.I)
