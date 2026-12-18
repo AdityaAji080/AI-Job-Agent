@@ -104,3 +104,18 @@ def test_best_option_reads_country_codes_and_local_spellings():
     assert best_option(opts, "Kochi, Kerala, India", LOCATION) == 1
     assert best_option(["Kingston, ON, CAN"], "Kingston, Ontario, Canada", LOCATION) == 0
     assert best_option(["Kingston, Surrey, GBR"], "Kingston, Ontario, Canada", LOCATION) is None
+
+
+def test_record_never_requeues_a_pressed_but_unconfirmed_submit(home):
+    from jobagent.apply import runner
+
+    p = {"id": "j1", "status": "approved", "fields": []}
+    res = runner.RunResult(id="j1", company="C", role="R", status=runner.STOPPED, at=runner.now(), submit=True,
+                           problems=["the window closed before a confirmation showed"], pressed_submit=True)
+    runner.record(p, res)
+    assert p["status"] == "by_hand" and "check your email" in p["problems"][-1]
+    p2 = {"id": "j2", "status": "approved", "fields": []}
+    res2 = runner.RunResult(id="j2", company="C", role="R", status=runner.STOPPED, at=runner.now(), submit=True,
+                            problems=["captcha after submit"], pressed_submit=True)
+    runner.record(p2, res2)
+    assert p2["status"] == "approved"
