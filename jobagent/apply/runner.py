@@ -221,14 +221,25 @@ def location_searches(place: str) -> list[str]:
     parts = [x.strip() for x in str(place).split(",") if x.strip()]
     if not parts:
         return []
-    out = [parts[0]]
+    # the city's other name ("Thiruvananthapuram" for "Trivandrum") comes second: some place
+    # lists know only one of them, and every search that finds nothing costs seconds
+    others = [o.title() for o in sorted(city_names(parts[0]) - {_norm(parts[0])})]
+    out = [parts[0]] + others
     if len(parts) > 1:
         out += [", ".join(parts[:2]), ", ".join(parts), f"{parts[0]} {parts[-1]}"]
-    others = sorted(city_names(parts[0]) - {_norm(parts[0])})
-    for other in others:        # the city's other name: "Thiruvananthapuram" for "Trivandrum"
-        name = other.title()
-        out += [name] + ([f"{name}, {parts[1]}"] if len(parts) > 1 else [])
+        out += [f"{name}, {parts[1]}" for name in others]
     return list(dict.fromkeys(out))
+
+
+def number_answer(text: str) -> str | None:
+    """The number to put in a number-only box: the first number in the answer, or 0 when
+    the answer means none at all ("Immediately" for a notice period in months)."""
+    m = re.search(r"\d[\d,]*(\.\d+)?", str(text))
+    if m:
+        return m.group(0).replace(",", "")
+    if re.search(r"immediate|asap|as soon|right away|^\s*now\s*$|^\s*none\s*$|no notice", str(text), re.I):
+        return "0"
+    return None
 
 
 # ---------------------------------------------------------------- the browser
@@ -371,10 +382,10 @@ class Page:
             text = datetime.now().strftime("%Y-%m-%d" if el.get_attribute("type") == "date" else "%m/%d/%Y")
             self.entered[f["key"]] = text
         if (el.get_attribute("type") or "") == "number":
-            m = re.search(r"\d[\d,]*(\.\d+)?", text)
-            if not m:
+            num = number_answer(text)
+            if num is None:
                 return "number field: the answer has no number"
-            text = m.group(0).replace(",", "")
+            text = num
             self.entered[f["key"]] = text
         limit = el.get_attribute("maxlength")
         if limit and limit.isdigit() and len(text) > int(limit):
