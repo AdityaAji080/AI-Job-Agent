@@ -153,6 +153,7 @@ def answer_form(form: Form, job: dict, source: dict, bank: dict, client=None) ->
     bases: dict[str, Answer] = {}
     wd = form.portal == workday.PORTAL
     had = workday.prefilled(tracker.job_id(job["url"])) if wd else {}
+    ctx["had"] = had
     for f in form.fields:
         a = (workday.workday_answer(f, ctx) if wd else None) or answer_by_rule(f, ctx)
         if wd and (a is None or isinstance(a, Missing)) and f.key in had:

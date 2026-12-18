@@ -24,12 +24,15 @@ work_authorization:
   Canada: {authorized: true, sponsorship: false, status: Permanent resident}
 legal: {non_compete: false}
 self_identification: {gender: [I do not wish to answer, Decline]}
+education:
+  schools:
+    - {school: [Example University, EU], degree: ["Master's Degree", Masters]}
 """
 SOURCE = """
 name: Jane Doe
-contact: {email: a@example.com, phone: "+1 555-010-0100"}
+contact: {email: a@example.com, phone: "+1 555-010-0100", linkedin: "linkedin.com/in/jane-doe"}
 experience:
-  - {id: x, org: Other Co, title: Engineer, bullets: []}
+  - {id: x, org: Other Co, title: Engineer, location: "Halifax, Canada", bullets: []}
 """
 
 
@@ -165,6 +168,10 @@ def test_read_then_apply_on_the_stand_in(home, page):
     assert answers["My Information|phoneType"].value == "Personal Primary"
     assert answers["My Information|countryPhoneCode"].value == "Canada"
     assert answers["My Experience|jobTitle"].source == "page"       # kept as Workday filled it
+    assert answers["My Experience|degree"].value.startswith("(Master's Degree")
+    assert answers["My Experience|schoolName"].value == "Example University"
+    assert answers["My Experience|location"].value == "Halifax, Canada"   # the job's place, from the CV
+    assert answers["My Experience|linkedInAccount"].value == "https://www.linkedin.com/in/jane-doe"
     answers["Application Questions|q2"] = Answer("Your models.", "written")
     answers["Application Questions|q1"] = Answer("Yes", "bank")
     answers["Application Questions|q3"] = Answer("No", "bank")
