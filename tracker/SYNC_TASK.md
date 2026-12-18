@@ -22,6 +22,7 @@ A. Repos
 B. Marks from the page -> jobs.csv
 2. db_list collection "marks" (limit 1000). Write a JSON list of their data objects to /tmp/marks.json ([] if none). Keep each doc's version for step 10.
 3. `python -m jobagent.tracker apply /tmp/marks.json` (writes applied yes/no into data/jobs.csv). Count changed rows as PUSHED.
+3b. Application reviews: db_list collection "approvals" (limit 500). Write a JSON list of their data objects to /tmp/approvals.json ([] if none) and keep each doc's version. If the list is not empty, run `python -m jobagent.tracker approvals /tmp/approvals.json` (writes your approvals, edited answers and by-hand choices into data/packets/). Count its "applied" entries as REVIEWED and note its "stale" entries (reviewed on an older packet; they are dropped and the packet shows again on the page).
 
 C. Employer replies in Gmail (skip this part if no Gmail tools are available)
 4. db_get "meta/sync"; AFTER = its field gmail_after (YYYY/MM/DD), or the date one week ago if missing.
@@ -38,11 +39,12 @@ C. Employer replies in Gmail (skip this part if no Gmail tools are available)
 7b. `python -m jobagent.tracker silent` marks applications with no reply 30 days after they were archived as `no_response`, which counts as a rejection (run it after step 7, so a reply found today wins). Add the number it changed to the commit message.
 
 D. Push
-8. If /home/claude/data/data changed: commit with message "Tracker sync: N marks, M email outcomes, K no response" and push with `git -c push.negotiate=true push origin HEAD:main`. If the push is rejected (the tailoring workflow also commits to main): `git fetch --depth=50 origin main && git reset --hard origin/main`, re-run the step 3, step 7 and step 7b commands, commit and push again. Never merge the CSVs by hand.
+8. If /home/claude/data/data changed: commit with message "Tracker sync: N marks, R reviews, M email outcomes, K no response" and push with `git -c push.negotiate=true push origin HEAD:main`. If the push is rejected (the tailoring workflow also commits to main): `git fetch --depth=50 origin main && git reset --hard origin/main`, re-run the step 3, step 3b, step 7 and step 7b commands, commit and push again. Never merge the CSVs by hand.
 
 E. Page data
 9. `python -m jobagent.tracker snapshot /tmp/snap.json`; it prints the hash. db_get "snapshots/<hash>"; if missing, db_write set "snapshots/<hash>" with the full JSON object from /tmp/snap.json as data, unchanged. Then db_list "snapshots" and delete all but the newest two by synced_at (ifVersion from the listing).
+9b. Application packets: `python -m jobagent.tracker packets /tmp/packets.json`; it prints {"packets": n, "ids": {id: hash}}. /tmp/packets.json is a list of packet documents. db_list collection "packets" (limit 500). For each id whose document is missing or whose stored hash differs, db_write set "packets/<id>" with that document from /tmp/packets.json, unchanged (ifVersion if it exists). Delete each "packets/<id>" whose id is not in ids. Then delete each "approvals/<id>" listed in step 3b's "done" (ifVersion from step 3b), only after the push in step 8 succeeded.
 10. `python -m jobagent.tracker stale /tmp/marks.json`; delete "marks/<id>" for each id printed (ifVersion from step 2).
 11. db_write set "meta/sync" (ifVersion from step 4 if it existed), keeping its trigger_id and schedule fields, with {"at": now UTC ISO, "pushed": PUSHED, "jobs": snapshot count, "outcomes": number recorded this run, "gmail_after": yesterday's date as YYYY/MM/DD}.
 
-Finish with one line: marks pushed, email outcomes recorded (company and status), jobs in tracker. If a step fails, stop and report the error plainly.
+Finish with one line: marks pushed, reviews applied (and any stale), email outcomes recorded (company and status), jobs in tracker. If a step fails, stop and report the error plainly.

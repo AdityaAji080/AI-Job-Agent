@@ -127,3 +127,39 @@ def test_silent_applications_count_as_no_response(data):
     # A late reply still wins over the 30-day rule.
     tracker.apply_outcomes([{"id": tracker.job_id("https://jobs.lever.co/old/1"), "status": "interview"}])
     assert {r["company"]: r["status"] for r in rows(arch / "applied.csv")}["old"] == "interview"
+
+
+def test_packets_for_page_and_approvals(data):
+    ids = add("Acme", "Done")
+    tracker.apply_marks([{"id": ids["Done"], "applied": "yes"}])
+    pdir = data / "data" / "packets"
+    pdir.mkdir()
+    packet = {"id": ids["Acme"], "company": "Acme", "role": "Eng", "status": "needs_you", "portal": "greenhouse",
+              "open": [{"key": "q2", "label": "Languages?", "why": "empty in the answer bank"}],
+              "fields": [{"key": "q1", "label": "Email", "required": True, "options": [],
+                          "answer": {"value": "a@b.c", "source": "cv", "review": False, "note": ""}},
+                         {"key": "q2", "label": "Languages?", "required": True, "options": [], "answer": None,
+                          "why_open": "empty in the answer bank"},
+                         {"key": "q3", "label": "Pronouns", "required": False, "options": [],
+                          "answer": {"value": "", "source": "skip", "review": False, "note": ""}}]}
+    (pdir / f"{ids['Acme']}.json").write_text(json.dumps(packet))
+    (pdir / f"{ids['Done']}.json").write_text(json.dumps({**packet, "id": ids["Done"]}))
+    docs = tracker.packets_for_page()
+    assert [d["id"] for d in docs] == [ids["Acme"]]              # applied jobs drop out
+    h = docs[0]["hash"]
+    # An approval on an older version is not applied.
+    out = tracker.apply_approvals([{"id": ids["Acme"], "decision": "approve", "answers": {"q2": "English"},
+                                    "packet_hash": "old"}])
+    assert out["stale"] and not out["applied"] and out["done"] == [ids["Acme"]]
+    # Approving without filling a required question leaves it waiting on you.
+    out = tracker.apply_approvals([{"id": ids["Acme"], "decision": "approve", "answers": {}, "packet_hash": h}])
+    assert out["applied"][0]["status"] == "needs_you"
+    h = tracker.packets_for_page()[0]["hash"]
+    out = tracker.apply_approvals([{"id": ids["Acme"], "decision": "approve", "answers": {"q2": " English "},
+                                    "packet_hash": h, "at": "2026-12-18T10:00:00Z"}])
+    saved = json.loads((pdir / f"{ids['Acme']}.json").read_text())
+    assert saved["status"] == "approved" and saved["approved_at"] == "2026-12-18T10:00:00Z" and saved["open"] == []
+    assert saved["fields"][1]["answer"] == {"value": "English", "source": "you", "review": False, "note": ""}
+    h = tracker.packets_for_page()[0]["hash"]
+    tracker.apply_approvals([{"id": ids["Acme"], "decision": "by_hand", "packet_hash": h}])
+    assert json.loads((pdir / f"{ids['Acme']}.json").read_text())["status"] == "by_hand"
