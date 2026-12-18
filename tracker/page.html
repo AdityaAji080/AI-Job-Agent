@@ -91,7 +91,7 @@ button,input,select{font:inherit;color:inherit}
 .btn.yes{background:var(--ok);border-color:var(--ok);color:var(--panel)}
 .tag{font-size:12.5px;font-weight:600;border-radius:6px;padding:2px 8px;white-space:nowrap}
 .tag.p{background:var(--red);color:#fff}.tag.d{background:var(--chip)}
-.tag.rejected{background:var(--chip);color:var(--mute)}.tag.assessment,.tag.interview{background:#f5c400;color:#111}.tag.offer{background:var(--ok);color:var(--panel)}
+.tag.rejected,.tag.no_response{background:var(--chip);color:var(--mute)}.tag.assessment,.tag.interview{background:#f5c400;color:#111}.tag.offer{background:var(--ok);color:var(--panel)}
 .job.out-rejected{border-left-color:var(--line)}.job.out-interview,.job.out-assessment{border-left-color:#f5c400}.job.out-offer{border-left-color:var(--ok)}
 .empty{background:var(--panel);border-radius:12px;padding:28px;text-align:center;color:var(--mute)}
 .note{font-size:13px;color:var(--mute)}
@@ -176,7 +176,7 @@ function render(){
   }).join("");
 }
 
-const LABEL = {rejected:"Rejected", assessment:"Assessment", interview:"Interview", offer:"Offer"};
+const LABEL = {rejected:"Rejected", no_response:"No response (30 days)", assessment:"Assessment", interview:"Interview", offer:"Offer"};
 function renderResp(q){
   const rows = outs.filter(o => !q || [o.company,o.role,o.subject].join(" ").toLowerCase().includes(q)).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   if(!rows.length){ $("list").innerHTML = `<div class="empty">${outs.length?"Nothing matches this search.":"No replies found yet. Each sync checks Gmail for interviews, assessments, offers and rejections."}</div>`; return; }
