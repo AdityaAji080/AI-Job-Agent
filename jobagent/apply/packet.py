@@ -26,6 +26,7 @@ from .answers import SKIP, Answer, Missing, answer_by_rule, is_salary, load_bank
 from .forms import Field, Form, FormError, locate, read_form
 
 REVIEW, NEEDS_YOU, BY_HAND = "review", "needs_you", "by_hand"
+APPROVED = "approved"      # set from the tracker page (tracker.apply_approvals); the runner's queue
 VERSION = 1
 
 

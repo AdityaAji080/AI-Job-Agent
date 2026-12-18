@@ -290,7 +290,7 @@ def _rules() -> list[Rule]:
     return [
         (R(r"^(legal )?first name|^given name"), lambda f, ctx: _fit(f, _bank(ctx["bank"], "name", "first") or (name(ctx)[:1] or [None])[0], BANK)),
         (R(r"^(legal )?last name|^surname|^family name"), lambda f, ctx: _fit(f, _bank(ctx["bank"], "name", "last"), BANK)),
-        (R(r"preferred (first )?name"), lambda f, ctx: (_bank(ctx["bank"], "name", "preferred") and _fit(f, _bank(ctx["bank"], "name", "preferred"), BANK)) or Answer("", SKIP)),
+        (R(r"preferred (first )?name"), lambda f, ctx: _fit(f, _bank(ctx["bank"], "name", "preferred") or _bank(ctx["bank"], "name", "first"), BANK) if f.required or _bank(ctx["bank"], "name", "preferred") else Answer("", SKIP)),
         (R(r"^(full )?name$"), lambda f, ctx: _fit(f, ctx["source"].get("name"), CV)),
         (R(r"e-?mail"), lambda f, ctx: _fit(f, ctx["source"].get("contact", {}).get("email"), CV)),
         (R(r"phone|mobile"), phone),
