@@ -222,7 +222,13 @@ def _rules() -> list[Rule]:
             return None
         orgs = {clean(e.get("org") or e.get("employer") or "") for e in ctx["source"].get("experience") or []}
         past = company in orgs
-        return _fit(f, past, CV, True, "from the employers in your CV")
+        got = _fit(f, past, CV, True, "from the employers in your CV")
+        if got is None and not past and f.options:
+            # Sentence options: "I have never been employed by X", "I was previously ..."
+            never = [o for o in f.options if re.search(r"\b(never|not|no)\b", o, re.I)]
+            if len(never) == 1:
+                return Answer(never[0], CV, True, "from the employers in your CV")
+        return got
 
     def phone(f, ctx):
         phones = _bank(ctx["bank"], "phone") or {}

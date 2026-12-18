@@ -7,6 +7,9 @@ CV, then mark the job applied or skipped. Its database holds:
                     (archive/applied.csv), so the Applied tab keeps the full history
                                                               (written by `snapshot`)
   marks/<job id>    {"applied": "yes" | "no" | "", "at"}       (written by the page)
+  packets/<job id>  a job's application packet, for review     (written by `packets`)
+  approvals/<job id> {"decision": "approve" | "by_hand", "answers", "packet_hash", "at"}
+                                                              (written by the page)
   outcomes/<job id> employer replies found in email           (written by the sync task)
   meta/sync         last sync, Gmail checkpoint, task id      (written by the sync task)
 
@@ -19,6 +22,8 @@ as JOBAGENT_HOME:
   python -m jobagent.tracker snapshot snap.json   # the document the page shows
   python -m jobagent.tracker stale marks.json     # marks whose job has left jobs.csv
   python -m jobagent.tracker silent [days]        # no reply after N days (30) -> no_response
+  python -m jobagent.tracker packets out.json     # application packets for the page's review
+  python -m jobagent.tracker approvals in.json    # the page's approvals and edits -> packets
 
 The search run archives marked jobs exactly as it does when you edit jobs.csv by hand.
 """
@@ -144,6 +149,104 @@ def mark_silent(days: int = SILENT_DAYS, today: date | None = None) -> list[dict
     return changed
 
 
+# ---------------------------------------------------------------- application packets
+# Packets are written by `python -m jobagent.apply prepare` to data/packets/<job id>.json.
+# The page shows them for review; your approvals and edits come back through `approvals`.
+
+PACKET_OPTIONS_MAX = 400      # options per question kept for the page (currency lists run ~180)
+
+
+def _packets_dir() -> Path:
+    return config.DATA_DIR / "packets"
+
+
+def _packet_hash(packet: dict) -> str:
+    return hashlib.sha1(json.dumps(packet, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def _load_packet(jid: str) -> dict | None:
+    path = _packets_dir() / f"{jid}.json"
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def packets_for_page() -> list[dict]:
+    """A compact copy of each open job's packet: what the page shows and edits."""
+    open_ids = {job_id(r["url"]) for r in _read(config.JOBS_CSV)[1] if not (r.get("applied") or "").strip()}
+    out = []
+    for jid in sorted(open_ids):
+        p = _load_packet(jid)
+        if not p:
+            continue
+        fields = []
+        for f in p.get("fields") or []:
+            fields.append({
+                "key": f.get("key"), "label": f.get("label", ""), "kind": f.get("kind", "text"),
+                "required": bool(f.get("required")), "group": f.get("group", "application"),
+                "options": (f.get("options") or [])[:PACKET_OPTIONS_MAX],
+                "help": (f.get("description") or "")[:400],
+                "answer": f.get("answer"), "why_open": f.get("why_open", ""),
+            })
+        out.append({"id": jid, "hash": _packet_hash(p), "company": p.get("company", ""), "role": p.get("role", ""),
+                    "status": p.get("status", ""), "portal": p.get("portal", ""), "apply_url": p.get("apply_url", ""),
+                    "captcha": bool(p.get("captcha")), "problems": p.get("problems") or [],
+                    "open": p.get("open") or [], "fields": fields,
+                    "prepared_at": p.get("prepared_at", ""), "approved_at": p.get("approved_at", "")})
+    return out
+
+
+def apply_approvals(approvals: list[dict]) -> dict:
+    """Write the page's decisions into the packets.
+
+    approve: your edits replace the proposed answers (source "you"); the packet becomes
+    "approved" when every required question has an answer, else it stays "needs_you".
+    by_hand: the packet is set aside for you to apply yourself.
+    An approval made on an older version of a packet (rebuilt since) is not applied.
+    Returns {"applied": [...], "stale": [...], "done": [ids to delete from the page db]}.
+    """
+    applied, stale, done = [], [], []
+    for a in approvals:
+        jid = a["id"]
+        done.append(jid)
+        p = _load_packet(jid)
+        if p is None:
+            stale.append({"id": jid, "why": "no packet"})
+            continue
+        if a.get("packet_hash") != _packet_hash(p):
+            stale.append({"id": jid, "company": p.get("company", ""), "why": "packet changed since review"})
+            continue
+        decision = a.get("decision")
+        when = a.get("at") or datetime.now(timezone.utc).isoformat(timespec="seconds")
+        if decision == "by_hand":
+            p["status"] = "by_hand"
+            p["problems"] = [*(p.get("problems") or []), "you chose to apply by hand"]
+        elif decision == "approve":
+            edits = a.get("answers") or {}
+            for f in p.get("fields") or []:
+                if f.get("key") in edits:
+                    value = edits[f["key"]]
+                    if isinstance(value, list):
+                        value = [str(v) for v in value]
+                    else:
+                        value = str(value).strip()
+                    f["answer"] = {"value": value, "source": "you", "review": False, "note": ""} if value else None
+                    f.pop("why_open", None)
+            still_open = [{"key": f["key"], "label": f.get("label", ""), "why": "no answer"}
+                          for f in p.get("fields") or [] if f.get("required") and not (f.get("answer") or {}).get("value")]
+            p["open"] = still_open
+            p["status"] = "needs_you" if still_open else "approved"
+            if not still_open:
+                p["approved_at"] = when
+        else:
+            stale.append({"id": jid, "why": f"unknown decision {decision!r}"})
+            continue
+        (_packets_dir() / f"{jid}.json").write_text(json.dumps(p, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        applied.append({"id": jid, "company": p.get("company", ""), "status": p["status"]})
+    return {"applied": applied, "stale": stale, "done": done}
+
+
 def applied_jobs() -> list[dict]:
     """Every job applied to, archived or still in jobs.csv, for matching employer emails."""
     out = []
@@ -244,7 +347,7 @@ def main(argv: list[str] | None = None) -> None:
     if not argv:
         sys.exit(__doc__)
     cmd, arg = argv[0], (argv[1] if len(argv) > 1 else None)
-    if cmd in ("apply", "outcomes", "stale", "snapshot") and not arg:
+    if cmd in ("apply", "outcomes", "stale", "snapshot", "packets", "approvals") and not arg:
         sys.exit(f"{cmd} needs a file argument")
     if cmd == "apply":
         print(json.dumps({"changed": apply_marks(_load(arg))}, ensure_ascii=False, indent=1))
@@ -252,6 +355,12 @@ def main(argv: list[str] | None = None) -> None:
         print(json.dumps({"changed": apply_outcomes(_load(arg))}, ensure_ascii=False, indent=1))
     elif cmd == "stale":
         print(json.dumps(stale_marks(_load(arg))))
+    elif cmd == "packets":
+        docs = packets_for_page()
+        Path(arg).write_text(json.dumps(docs, ensure_ascii=False), encoding="utf-8")
+        print(json.dumps({"packets": len(docs), "ids": {d["id"]: d["hash"] for d in docs}}))
+    elif cmd == "approvals":
+        print(json.dumps(apply_approvals(_load(arg)), ensure_ascii=False, indent=1))
     elif cmd == "silent":
         days = int(arg) if arg else SILENT_DAYS
         print(json.dumps({"changed": mark_silent(days)}, ensure_ascii=False, indent=1))

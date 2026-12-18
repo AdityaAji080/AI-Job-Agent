@@ -399,7 +399,13 @@ writing a packet of proposed answers to `data/packets/<job id>.json`. Nothing is
   packet is rebuilt once the bank changes. Self-identification questions never reach
   the model.
 - **Status:** `review` (all required questions answered; work authorisation, legal,
-  salary, consent and written answers flagged for review), `needs_you`, or `by_hand`.
+  salary, consent and written answers flagged for review), `needs_you`, `by_hand`, or
+  `approved` once you've reviewed it.
+- **Reviewing:** on the [tracker page](#tracker-page-optional), **Answers** under a job
+  shows every question with its proposed answer and where it came from. Edit any answer,
+  then **Approve**, or send the job to **Apply by hand**. The sync task writes your
+  decisions into the packet (`python -m jobagent.tracker approvals`); a decision made on a
+  packet that has since been rebuilt is dropped and the job shows again.
 
 `python -m jobagent.apply prepare [--max N] [--no-model]` runs it by hand. Repository
 variable `MAX_PACKETS` (default 20) caps packets per run. Tests in `tests/test_apply.py`
