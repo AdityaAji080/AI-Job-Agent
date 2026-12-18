@@ -1,0 +1,58 @@
+name: Prepare application packets
+
+# The same step the nightly run ends with, on demand: read each ready job's application
+# form and write a packet of proposed answers to data/packets/ in the data repo.
+# Nothing is submitted. Needs profile/answers.yaml in the data repo.
+
+on:
+  workflow_dispatch:
+    inputs:
+      max:
+        description: "Most packets to prepare in this run"
+        default: "60"
+      model:
+        description: "Let the model draft free-text and salary answers (off = bank only, no cost)"
+        type: boolean
+        default: true
+
+concurrency:
+  group: job-agent
+  cancel-in-progress: false
+
+jobs:
+  packets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      JOBAGENT_HOME: private
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ vars.DATA_REPO }}
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: private
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q tests/test_apply.py
+
+      - name: Prepare packets
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python -m jobagent.apply prepare --max "${{ inputs.max }}" ${{ inputs.model && ' ' || '--no-model' }}
+
+      - name: Save to the data repository
+        if: always()
+        working-directory: private
+        run: |
+          git config user.name "job-agent"
+          git config user.email "job-agent@users.noreply.github.com"
+          git add data/packets
+          if git diff --cached --quiet; then
+            echo "Nothing new to save."
+          else
+            git commit -m "Application packets $(date -u +%Y-%m-%d)"
+            git pull --rebase
+            git push
+          fi

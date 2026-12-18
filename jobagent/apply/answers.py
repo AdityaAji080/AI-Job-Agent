@@ -1,8 +1,9 @@
 """Answers from the answer bank (profile/answers.yaml) and the CV source.
 
 Facts that must never vary between applications (contact details, work authorisation,
-notice period, self-identification) are answered here, by rules, word for word from the
-bank. Nothing here invents an answer: a bank entry left empty (null) means "ask me", and
+notice period, self-identification) are answered here, by rules, from the bank. Names,
+contact details, files, self-identification and choices from a list are used word for
+word; other text answers are a base the model rewrites to fit the form (BASE_KINDS). Nothing here invents an answer: a bank entry left empty (null) means "ask me", and
 the question comes back unanswered so the job goes to the by-hand list.
 
 Every answer says where it came from:
@@ -22,7 +23,7 @@ from pathlib import Path
 
 import yaml
 
-from .forms import BOOLEAN, FILE, LOCATION, MULTI, SELECT, Field
+from .forms import BOOLEAN, FILE, LOCATION, LONG_TEXT, MULTI, SELECT, TEXT, Field
 
 BANK, CV, FILE_SRC, WRITTEN, ESTIMATE, SKIP = "bank", "cv", "file", "written", "estimate", "skip"
 
@@ -33,6 +34,7 @@ class Answer:
     source: str
     review: bool = False      # always shown to you before sending (legal and judgement calls)
     note: str = ""
+    base: bool = False        # a bank answer the model rephrases for this form (see BASE_KINDS)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -115,6 +117,17 @@ def _bank(bank: dict, *path):
     return node
 
 
+def _by_market(value, market: str):
+    """A bank value given per market ({Singapore: ..., India: ..., default: ...}) or as one value."""
+    if isinstance(value, dict):
+        return value.get(market, value.get("default"))
+    return value
+
+
+def _loc(ctx: dict, key: str):
+    return _by_market(_bank(ctx["bank"], "location", key), ctx["market"])
+
+
 def _url(v: str) -> str:
     v = (v or "").strip()
     return v if not v or v.startswith("http") else "https://" + v
@@ -138,6 +151,22 @@ def _fit(f: Field, value, source: str, review: bool = False, note: str = "") -> 
     if isinstance(value, bool):
         value = "Yes" if value else "No"
     return Answer(str(value), source, review, note)
+
+
+# Text answers from these rules are a base, not the final wording: the model rewrites them
+# to fit the question and the job, keeping their meaning (draft.py checks it). Names,
+# contact details, links, files, self-identification and every choice from a list stay
+# exactly as the bank or CV says.
+BASE_KINDS = (TEXT, LONG_TEXT, LOCATION)
+
+
+def _as_base(handler):
+    def h(f, ctx):
+        a = handler(f, ctx)
+        if isinstance(a, Answer) and a.source == BANK and f.kind in BASE_KINDS:
+            a.base = True
+        return a
+    return h
 
 
 # (label pattern, handler). The first pattern that matches decides; a handler returning
@@ -207,15 +236,13 @@ def _rules() -> list[Rule]:
         (R(r"git ?hub|gitlab"), link("github")),
         (R(r"^(personal )?(website|portfolio)( url)?$"), link("website")),
         (R(r"^twitter|^x url"), lambda f, ctx: MISSING if f.required else Answer("", SKIP)),
-        (R(r"sponsor|authori[sz]ed to work|eligible to work|legally|right to work|work permit|work(ing)? (status|rights)|visa"), auth),
-        (R(r"notice period"), bank("availability", "notice_period")),
-        (R(r"start date|earliest.*start|when can you start|available to start"), bank("availability", "start_date")),
-        (R(r"relocat"), lambda f, ctx: _fit(f, (_bank(ctx["bank"], "relocation", ctx["market"])
-                                               if isinstance(_bank(ctx["bank"], "relocation"), dict)
-                                               else _bank(ctx["bank"], "relocation")), BANK)),
-        (R(r"how did you (hear|find)|where did you (hear|find)|referr?al source|^source$"), bank("how_heard")),
-        (R(r"current(ly)? (company|employer)|^org$"), bank("current_employer")),
-        (R(r"(current|base) salary(?! currency)"), bank("current_salary", review=True)),
+        (R(r"sponsor|authori[sz]ed to work|eligible to work|legally|right to work|work permit|work(ing)? (status|rights)|visa"), _as_base(auth)),
+        (R(r"notice period"), _as_base(bank("availability", "notice_period"))),
+        (R(r"start date|earliest.*start|when can you start|available to start"), _as_base(bank("availability", "start_date"))),
+        (R(r"relocat"), _as_base(lambda f, ctx: _fit(f, _by_market(_bank(ctx["bank"], "relocation"), ctx["market"]), BANK))),
+        (R(r"how did you (hear|find)|where did you (hear|find)|referr?al source|^source$"), _as_base(bank("how_heard"))),
+        (R(r"current(ly)? (company|employer)|^org$"), _as_base(bank("current_employer"))),
+        (R(r"(current|base) salary(?! currency)"), _as_base(bank("current_salary", review=True))),
         (R(r"recording consent|consent to be recorded|record(ing)? (of )?(the |your )?interview"), bank("consents", "interview_recording")),
         (R(r"background check"), bank("consents", "background_check", review=True)),
         (R(r"convict|criminal"), bank("legal", "criminal_record", review=True)),
@@ -235,7 +262,7 @@ def _rules() -> list[Rule]:
         (R(r"indigenous|aboriginal|first nations"), eeo("indigenous")),
         (R(r"privacy|data (processing|protection)|i (agree|acknowledge)|\bterms\b"), bank("consents", "privacy_policy", review=True)),
         (R(r"^(current )?location$|where are you (currently )?(based|located)|city of residence|permanently reside|currently reside"),
-         lambda f, ctx: _fit(f, _bank(ctx["bank"], "location", "city") if f.kind != SELECT else _bank(ctx["bank"], "location", "country") or _bank(ctx["bank"], "location", "city"), BANK)),
+         _as_base(lambda f, ctx: _fit(f, _loc(ctx, "city") if f.kind != SELECT else _loc(ctx, "country") or _loc(ctx, "city"), BANK))),
     ]
 
 
@@ -249,7 +276,7 @@ def answer_by_rule(f: Field, ctx: dict) -> Answer | Missing | None:
     ctx: {"bank", "source" (cv_source.yaml), "market", "cv", "letter"}
     """
     if f.kind == LOCATION and not re.search(r"reside|based|located|city", f.label, re.I):
-        return _fit(f, _bank(ctx["bank"], "location", "city"), BANK)
+        return _as_base(lambda f, ctx: _fit(f, _loc(ctx, "city"), BANK))(f, ctx)
     if f.kind == FILE and not re.search(r"resume|\bcv\b|cover", f.label, re.I):
         return Missing("asks for an extra file") if f.required else Answer("", SKIP, note="optional upload left out")
     for rx, handler in RULES:

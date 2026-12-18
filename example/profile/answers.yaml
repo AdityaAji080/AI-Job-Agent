@@ -19,7 +19,7 @@ links:                     # empty: taken from cv_source.yaml's contact block
   github: ""
   website: ""
 
-location:
+location:                  # one value, or by market: {Singapore: Singapore, Canada: Toronto, default: Singapore}
   city: Singapore          # "Current location", "Where do you live?"
   country: Singapore       # for dropdowns of countries
 
