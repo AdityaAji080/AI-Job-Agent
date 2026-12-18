@@ -34,6 +34,11 @@ availability:
 
 relocation: true           # or by market: {Singapore: true, India: false}
 how_heard: Company careers page
+languages: null            # e.g. "English (native), French (intermediate)"
+education:                 # for "highest qualification" and "graduation year" dropdowns
+  highest: null            # e.g. "Master's Degree"
+  graduation_year: null
+work_arrangement: {onsite: true, hybrid: true, remote: true}
 current_employer: null
 current_salary: null
 
@@ -45,6 +50,8 @@ consents:
 legal:
   criminal_record: null        # false = no convictions to declare
   non_compete: false
+  relatives_at_company: null   # family or close relationships at the employer
+  secondary_employment: null   # other jobs or advisory roles alongside this one
   over_18: true
 
 # Voluntary self-identification. Use "decline" to pick the form's decline option,
