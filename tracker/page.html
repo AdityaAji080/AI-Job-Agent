@@ -162,7 +162,7 @@ const gh = (kind, p) => p && REPO ? `https://github.com/${REPO}/${kind}/main/dat
 const dir = p => p && p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
 function state(j){ if(j.archived) return { eff: "yes", pending: false }; const m = marks[j.id]; const want = m ? (m.applied||"") : j.applied; return { eff: want==="yes"?"yes":want==="no"?"no":"", pending: !!m && (m.applied||"") !== j.applied }; }
 
-const AUTO = ["greenhouse","ashby"];   // the sites the applier submits to (Lever refuses automatic submits)
+const AUTO = ["greenhouse","ashby","workday"];   // the sites the applier submits to (Lever refuses automatic submits)
 function readyCount(){
   const auto = p => p && AUTO.includes(p.portal);
   const ready = Object.values(packets).filter(p => p.status === "approved" && auto(p)).length
@@ -215,7 +215,7 @@ function render(){
   }).join("");
 }
 
-const SRC = {bank:"your answer bank", cv:"your CV source", file:"file", written:"written by Claude", estimate:"salary estimate", skip:"left blank", you:"you"};
+const SRC = {bank:"your answer bank", cv:"your CV source", file:"file", written:"written by Claude", estimate:"salary estimate", skip:"left blank", you:"you", page:"Workday's own entry"};
 function packetTag(p){
   if(approvals[p.id]) return `<span class="tag p">${approvals[p.id].decision==="by_hand"?"by hand":"approval"} waiting to sync</span>`;
   if(p.status==="review") return `<span class="tag rv">answers ready to review</span>`;

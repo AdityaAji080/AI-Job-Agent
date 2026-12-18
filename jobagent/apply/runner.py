@@ -33,9 +33,10 @@ from .forms import BOOLEAN, FILE, LOCATION, LONG_TEXT, MULTI, SELECT, TEXT  # no
 from .packet import APPROVED, packets_dir
 
 SUBMITTED, FILLED, STOPPED, FAILED = "submitted", "filled", "stopped", "failed"
+READ = "read"       # a Workday form's questions were read (nothing filled for sending)
 # Lever forms turn every automatic submit down ("There was an error verifying your
 # application"), so Lever jobs are applied to by hand, in your own browser.
-PORTALS = ("greenhouse", "ashby")
+PORTALS = ("greenhouse", "ashby", "workday")
 REFUSED_NOTE = "the site's verification turned the automatic submit down: apply in your own browser"
 
 # What the page says once an application went through.
@@ -102,6 +103,26 @@ def queue(only: list[str] | None = None) -> list[dict]:
             continue
         out.append(p)
     return sorted(out, key=lambda p: p.get("approved_at") or "")
+
+
+def read_queue(only: list[str] | None = None) -> list[dict]:
+    """Workday packets whose questions the runner hasn't read yet (see workday.py): reading
+    signs in and walks the pages, and never submits."""
+    from . import workday
+    out = []
+    for path in sorted(packets_dir().glob("*.json")):
+        try:
+            p = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if only and p.get("id") not in only:
+            continue
+        if p.get("portal") != workday.PORTAL or p.get("status") != "by_hand" or p.get("fields"):
+            continue
+        if workday.NOT_READ not in (p.get("problems") or []):
+            continue
+        out.append(p)
+    return out
 
 
 def wanted_value(f: dict):
@@ -743,6 +764,13 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
     res = RunResult(id=p["id"], company=p.get("company", ""), role=p.get("role", ""), status=FAILED,
                     at=now(), submit=submit, url=p.get("apply_url", ""))
     page = browser_page
+    if p.get("portal") == "workday":
+        from . import workday
+        page.set_default_timeout(10000)
+        res = workday.run_job(page, p, submit, "apply", shots, log, keep_html)
+        if res.status == STOPPED and submit and not res.pressed_submit:
+            return _hand_over(page, Page(page, "workday"), res, wait_for_you, log)
+        return res
     if not _open(page, p):
         res.problems.append("the form didn't load")
         return res
@@ -898,6 +926,14 @@ def record(p: dict, res: RunResult) -> None:
         p["status"] = "by_hand"
         p["problems"] = [*(p.get("problems") or []),
                          "Submit was pressed but no confirmation was seen: check your email before applying again"]
+    from . import workday
+    if res.status == READ:
+        p["problems"] = [x for x in p.get("problems") or [] if x != workday.NOT_READ] + \
+            ([workday.READ_NOTE] if workday.READ_NOTE not in (p.get("problems") or []) else [])
+        p["problems"] += [x for x in res.problems if x not in p["problems"]]
+    if workday.NEW_QUESTIONS in res.problems and p.get("status") != SUBMITTED and not res.pressed_submit:
+        p["status"] = "by_hand"         # rebuilt with the new questions at the next packet update
+        p["problems"] = [workday.NEW_QUESTIONS]
     if res.status == SUBMITTED:
         p["status"] = SUBMITTED
         p["submitted_at"] = res.at
@@ -929,12 +965,16 @@ def run(submit: bool = False, max_jobs: int = 10, only: list[str] | None = None,
     """Fill (and with submit=True, send) approved packets. Returns counts by result."""
     from playwright.sync_api import sync_playwright
     jobs = queue(only)[:max_jobs]
-    counts = {SUBMITTED: 0, FILLED: 0, STOPPED: 0, FAILED: 0}
+    reads = read_queue(only)[:max(0, max_jobs - len(jobs))]
+    counts = {SUBMITTED: 0, FILLED: 0, STOPPED: 0, FAILED: 0, READ: 0}
+    jobs = [*jobs, *reads]
+    reading = {p["id"] for p in reads}
     if not jobs:
         log("Nothing approved to apply to.")
         return counts
     shots = runs_dir() / now()[:10]
-    log(f"{'Applying to' if submit else 'Dry run (nothing is sent) for'} {len(jobs)} job(s).")
+    log(f"{'Applying to' if submit else 'Dry run (nothing is sent) for'} {len(jobs) - len(reads)} job(s)"
+        + (f"; reading the Workday questions of {len(reads)} more (never sent)" if reads else "") + ".")
     with sync_playwright() as pw:
         ctx = _browser(pw, headless, profile_dir, log)
         for p in jobs:
@@ -944,7 +984,12 @@ def run(submit: bool = False, max_jobs: int = 10, only: list[str] | None = None,
                 ctx = _browser(pw, headless, profile_dir, log)
                 page = ctx.new_page()
             try:
-                res = run_one(page, p, submit, shots, wait_for_you if not headless else 0, log, keep_html)
+                if p["id"] in reading:
+                    from . import workday
+                    page.set_default_timeout(10000)
+                    res = workday.run_job(page, p, False, "read", shots, log, keep_html)
+                else:
+                    res = run_one(page, p, submit, shots, wait_for_you if not headless else 0, log, keep_html)
             except Exception as e:  # noqa: BLE001  one job's error must not end the run
                 res = RunResult(id=p["id"], company=p.get("company", ""), role=p.get("role", ""), status=FAILED,
                                 at=now(), submit=submit, url=p.get("apply_url", ""))

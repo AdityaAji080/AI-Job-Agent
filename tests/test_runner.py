@@ -26,7 +26,7 @@ def test_queue_takes_only_approved_packets_on_filled_portals(home):
     write(home, "a", approved_at="2026-12-18T11:00:00Z")
     write(home, "b")
     write(home, "c", status="review")
-    write(home, "d", portal="workday")
+    write(home, "d", portal="lever")
     write(home, "e", status="submitted")
     assert [p["id"] for p in runner.queue()] == ["b", "a"]
     assert [p["id"] for p in runner.queue(["a"])] == ["a"]

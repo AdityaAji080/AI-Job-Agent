@@ -21,7 +21,7 @@ from pathlib import Path
 from .. import config, postings, store, tracker
 from ..ats.base import make_client
 from ..registry import Registry
-from . import draft
+from . import draft, workday
 from .answers import SKIP, Answer, Missing, answer_by_rule, is_salary, load_bank
 from .forms import Field, Form, FormError, locate, read_form
 
@@ -71,6 +71,8 @@ def _stale(path: Path, current_bank: str, job: dict | None = None) -> bool:
         old = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return True
+    if old.get("status") == BY_HAND:
+        return _workday_stale(old)
     if old.get("status") not in (NEEDS_YOU, REVIEW):
         return False
     if old.get("bank") != current_bank:
@@ -78,6 +80,18 @@ def _stale(path: Path, current_bank: str, job: dict | None = None) -> bool:
     files = old.get("files") or {}
     return bool(job) and (files.get("cv", "") != job.get("cv", "")
                           or files.get("cover_letter", "") != job.get("cover_letter", ""))
+
+
+def _workday_stale(old: dict) -> bool:
+    """A by-hand Workday packet is rebuilt once the runner has read its questions (or read
+    new ones), and one made before Workday was covered is rebuilt as a Workday packet."""
+    url = old.get("url", "")
+    if not workday.is_workday(url):
+        return False
+    saved = workday.load_saved(old.get("id", ""))
+    if old.get("portal") != workday.PORTAL:
+        return any(str(x).startswith("portal not covered") for x in old.get("problems") or [])
+    return bool(saved and saved.get("fields") and saved.get("read_at") != old.get("form_read_at"))
 
 
 def candidates(rows: list[dict], current_bank: str = "") -> list[dict]:
@@ -137,8 +151,13 @@ def answer_form(form: Form, job: dict, source: dict, bank: dict, client=None) ->
     answers: dict[str, Answer | tuple] = {}
     rest: list[Field] = []
     bases: dict[str, Answer] = {}
+    wd = form.portal == workday.PORTAL
+    had = workday.prefilled(tracker.job_id(job["url"])) if wd else {}
     for f in form.fields:
-        a = answer_by_rule(f, ctx)
+        a = (workday.workday_answer(f, ctx) if wd else None) or answer_by_rule(f, ctx)
+        if wd and (a is None or isinstance(a, Missing)) and f.key in had:
+            # what Workday itself filled in from your CV or account (your work history)
+            a = Answer(had[f.key], "page", note="as Workday filled it in from your CV or account")
         if isinstance(a, Answer) and a.base and client is not None:
             bases[f.key] = a          # reworded by the model; kept as is if that fails
             rest.append(f)
@@ -186,6 +205,11 @@ async def _read_forms(jobs: list[dict]) -> dict[str, Form | str]:
     out: dict[str, Form | str] = {}
     async with make_client() as http:
         async def one(job):
+            if workday.is_workday(job["url"]):
+                # Workday shows its questions only after sign-in: the runner reads them on your PC
+                jid = tracker.job_id(job["url"])
+                out[job["url"]] = workday.load_form(jid, job["url"]) or workday.NOT_READ
+                return
             t = locate(job["url"], boards, job.get("company", ""))
             if t is None:
                 out[job["url"]] = "portal not covered: apply by hand"
@@ -227,11 +251,16 @@ def prepare(client=None, max_jobs: int = 20, log=print) -> dict:
                 answers, u = answer_form(form, job, source, bank, client)
                 usage += u
                 packet = build(job, form, answers, [], current)
+                if form.portal == workday.PORTAL:
+                    packet["form_read_at"] = (workday.load_saved(packet["id"]) or {}).get("read_at", "")
             except Exception as e:  # a model failure leaves the job for the next run
                 log(f"  {job.get('company')}: answers not drafted ({type(e).__name__}); will retry")
                 continue
         elif form and form.startswith("portal not covered"):
             packet = build(job, None, {}, [form], current)
+        elif form == workday.NOT_READ:
+            packet = build(job, None, {}, [form], current)
+            packet["portal"], packet["apply_url"] = workday.PORTAL, workday.job_url(job["url"])
         else:
             # Network trouble or a closed posting: try again on the next run.
             log(f"  {job.get('company')}: form not read ({(form or '')[:80]}); will retry")
