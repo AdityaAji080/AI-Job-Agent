@@ -130,3 +130,13 @@ def test_record_keeps_a_packet_marked_sent_meanwhile(home):
     res = runner.RunResult(id="j3", company="C", role="R", status=runner.STOPPED, at=runner.now(), submit=True)
     runner.record(p, res)
     assert _json.loads((home / "data" / "packets" / "j3.json").read_text())["status"] == "submitted"
+
+
+def test_cities_with_two_names():
+    from jobagent.apply.forms import LOCATION
+    from jobagent.apply.runner import best_option, location_searches, same
+
+    opts = ["Thiruvananthapuram, Keralam, IND", "Trichy, Tamil Nadu, IND"]
+    assert best_option(opts, "Trivandrum, Kerala, India", LOCATION) == 0
+    assert "Thiruvananthapuram" in location_searches("Trivandrum, Kerala, India")
+    assert same("Trivandrum, Kerala, India", "Thiruvananthapuram, Kerala, India", LOCATION)
