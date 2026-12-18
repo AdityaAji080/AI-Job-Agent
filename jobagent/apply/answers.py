@@ -213,6 +213,17 @@ def _rules() -> list[Rule]:
     def bank(*path, review=False):
         return lambda f, ctx: _fit(f, _bank(ctx["bank"], *path), BANK, review)
 
+    def worked_here(f, ctx):
+        """Yes only for an employer named in the CV source (its experience entries)."""
+        legal = re.compile(r"\b(inc|ltd|limited|llc|plc|pte|corp|corporation|co)\b")
+        clean = lambda n: " ".join(legal.sub(" ", _norm(n)).split())  # noqa: E731
+        company = clean(ctx.get("company", ""))
+        if not company:
+            return None
+        orgs = {clean(e.get("org") or e.get("employer") or "") for e in ctx["source"].get("experience") or []}
+        past = company in orgs
+        return _fit(f, past, CV, True, "from the employers in your CV")
+
     def phone(f, ctx):
         phones = _bank(ctx["bank"], "phone") or {}
         v = phones.get(ctx["market"]) or phones.get("default") or ctx["source"].get("contact", {}).get("phone")
@@ -248,7 +259,16 @@ def _rules() -> list[Rule]:
         (R(r"convict|criminal"), bank("legal", "criminal_record", review=True)),
         (R(r"non-?compete|restrictive covenant"), bank("legal", "non_compete", review=True)),
         (R(r"18 years|age of 18|legal age"), bank("legal", "over_18")),
-        (R(r"previously (worked|been employed|applied)|ever worked (for|at)"), lambda f, ctx: _fit(f, False, BANK, True, "no earlier application on record")),
+        (R(r"(ever|previously|currently or have you ever)\b.{0,40}\b(employed|worked)|former\b.{0,40}\bemployee"), worked_here),
+        (R(r"relative|family member|close (personal )?relationship"), bank("legal", "relatives_at_company", review=True)),
+        (R(r"secondary employment|outside (employment|business)|advisory (role|position)|moonlight"),
+         bank("legal", "secondary_employment", review=True)),
+        (R(r"highest (diploma|qualification|degree|level of education)"), bank("education", "highest")),
+        (R(r"graduat(ion|ed) (year|date)|year of graduation"), bank("education", "graduation_year")),
+        (R(r"(?<!programming )languages?\b.{0,30}\b(speak|fluent)|spoken languages?|fluent in"), _as_base(bank("languages"))),
+        (R(r"\b(on-?site|in-office|in office|hybrid|remote)\b.{0,60}\b(comfortable|open|okay|ok|willing|able)\b|\b(comfortable|open|okay|willing|able)\b.{0,60}\b(on-?site|in-office|in office|hybrid|remote)\b"),
+         lambda f, ctx: _fit(f, all((_bank(ctx["bank"], "work_arrangement") or {}).get(k) for k in ("onsite", "hybrid", "remote"))
+                             if _bank(ctx["bank"], "work_arrangement") else None, BANK, True)),
         (R(r"\bgender\b"), eeo("gender")),
         (R(r"hispanic|latin"), eeo("hispanic_latino")),
         (R(r"\brace\b|ethnic"), eeo("race")),
