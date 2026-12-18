@@ -399,16 +399,27 @@ async function wire(triggerId){
     if(!(await desktop.fs.exists(script).catch(() => false))){ say("The applier isn't set up on this PC yet (runner\\setup-windows.ps1 sets it up)."); return; }
     const nApproved = Object.values(packets).filter(p => p.status === "approved").length
       + Object.values(approvals).filter(a => a && a.decision === "approve" && packets[a.id] && packets[a.id].status !== "approved").length;
-    say(`${nApproved} approved application${nApproved === 1 ? "" : "s"} ready. "Apply now" opens a browser on this PC and sends up to 15; any form that stops waits 10 minutes for you. Keep this window open while it runs.`);
+    say(`${nApproved} approved, ready to send (up to 15 a run). Keep this window open while it runs.`);
     const go = button("Apply now", true, () => run(true));
     const test = button("Test run (sends nothing)", false, () => run(false));
     const stop = button("Stop", false, () => { if(proc) proc.kill().catch(() => {}); });
     stop.hidden = true;
+    const clear = button("Clear", false, () => { raw = ""; log.textContent = ""; log.hidden = true; clear.hidden = true; });
+    clear.hidden = true;
+    let raw = "";
+    // Only what the person needs: one line per job and the totals. The full output is in
+    // job-agent\runner-<date>.log; shown here too when the run fails.
+    const KEEP = /^\s{2}[^\s"].*: |^(Applying to|Dry run|Nothing approved)|^\d+ (submitted|stopped|filled|failed)|over to you|didn't start/;
+    const show = (all) => {
+      const lines = raw.split(/\r?\n/);
+      log.textContent = (all ? lines.slice(-40) : lines.filter(l => KEEP.test(l)).map(l => l.trim())).join("\n");
+      log.scrollTop = log.scrollHeight;
+    };
 
     async function run(submit){
       go.disabled = test.disabled = true; stop.hidden = false;
-      log.hidden = false; log.textContent = "";
-      const add = t => { log.textContent = (log.textContent + t).split("\n").slice(-400).join("\n"); log.scrollTop = log.scrollHeight; };
+      log.hidden = false; clear.hidden = true; raw = ""; log.textContent = "";
+      const add = t => { raw = (raw + t).split("\n").slice(-600).join("\n"); show(false); };
       const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Max", "15", "-WaitMinutes", "10"];
       if(submit) args.push("-Submit");
       // approvals made on this page since the last sync go with the run
@@ -418,13 +429,14 @@ async function wire(triggerId){
         try{ await desktop.fs.writeFile(file, JSON.stringify(pending), "utf8"); args.push("-Approvals", file); }
         catch(e){ add("Couldn't pass on this page's approvals: " + (e && e.message || e) + "\n"); }
       }
-      say(submit ? "Sending applications… a browser window opens on this PC." : "Test run: filling forms without sending…");
+      say(submit ? "Sending… a browser window opens." : "Test run, nothing is sent…");
       proc = desktop.childProcess.spawn("powershell.exe", args);
       proc.stdout.on("data", add); proc.stderr.on("data", add);
       proc.on("error", e => { add("\n" + (e && e.message || e) + "\n"); });
       proc.on("exit", code => {
-        proc = null; go.disabled = test.disabled = false; stop.hidden = true;
-        say(code === 0 ? "Finished. Results reach this page with the sync, which starts now if it can." : `Stopped (exit code ${code}). The log above says where.`);
+        proc = null; go.disabled = test.disabled = false; stop.hidden = true; clear.hidden = false;
+        if(code !== 0) show(true);
+        say(code === 0 ? "Finished. The page updates after the sync, starting now." : `Stopped (exit code ${code}).`);
         const sb = $("syncBtn"); if(code === 0 && sb && !sb.disabled) sb.click();
       });
     }
