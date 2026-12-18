@@ -406,6 +406,11 @@ writing a packet of proposed answers to `data/packets/<job id>.json`. Nothing is
   then **Approve**, or send the job to **Apply by hand**. The sync task writes your
   decisions into the packet (`python -m jobagent.tracker approvals`); a decision made on a
   packet that has since been rebuilt is dropped and the job shows again.
+- **Learning from you:** an answer you give on the page to a question the bank and CV
+  don't decide (say "Have you used our product?") is kept in `data/learned_answers.json`
+  and used, for review, when the same question appears on another form. Experience
+  questions the CV doesn't support get an honest "no" or "none" drafted for you to
+  change, rather than a blank.
 
 `python -m jobagent.apply prepare [--max N] [--no-model]` runs it by hand. Repository
 variable `MAX_PACKETS` (default 20) caps packets per run. Tests in `tests/test_apply.py`
