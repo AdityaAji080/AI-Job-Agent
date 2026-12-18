@@ -62,14 +62,22 @@ def bank_hash(bank: dict) -> str:
     return hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 
-def _stale(path: Path, current_bank: str) -> bool:
+def _stale(path: Path, current_bank: str, job: dict | None = None) -> bool:
     """A packet not yet approved (waiting on you or for review) is rebuilt once the
-    answer bank (or ANSWERS_VERSION) changes. Approved and by-hand packets keep your decisions."""
+    answer bank (or ANSWERS_VERSION) changes, or the job's CV or cover letter does (a
+    letter written later because the form asks for one). Approved and by-hand packets
+    keep your decisions."""
     try:
         old = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return True
-    return old.get("status") in (NEEDS_YOU, REVIEW) and old.get("bank") != current_bank
+    if old.get("status") not in (NEEDS_YOU, REVIEW):
+        return False
+    if old.get("bank") != current_bank:
+        return True
+    files = old.get("files") or {}
+    return bool(job) and (files.get("cv", "") != job.get("cv", "")
+                          or files.get("cover_letter", "") != job.get("cover_letter", ""))
 
 
 def candidates(rows: list[dict], current_bank: str = "") -> list[dict]:
@@ -82,7 +90,7 @@ def candidates(rows: list[dict], current_bank: str = "") -> list[dict]:
         if not (r.get("cv") or "").endswith(".pdf"):
             continue
         path = path_for(r["url"])
-        if path.exists() and not _stale(path, current_bank):
+        if path.exists() and not _stale(path, current_bank, r):
             continue
         out.append(r)
     return out
@@ -234,3 +242,27 @@ def prepare(client=None, max_jobs: int = 20, log=print) -> dict:
     from ..cv import llm
     counts["usd"] = round(llm.cost(usage), 3)
     return counts
+
+
+LETTER_MISSING = "no cover letter was written for this job"
+
+
+def letters_wanted() -> list[str]:
+    """Posting URLs of packets waiting on you only because the form requires a cover letter
+    and the posting didn't ask for one, so none was written (the tailor workflow writes
+    them with --letter, then the packets are rebuilt)."""
+    out = []
+    for path in sorted(packets_dir().glob("*.json")):
+        try:
+            p = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        letter = str((p.get("files") or {}).get("cover_letter", ""))
+        if p.get("status") != NEEDS_YOU or not (letter == "" or letter.startswith("not needed")):
+            continue        # a letter exists, or writing one failed: don't ask again
+        if any(LETTER_MISSING in (o.get("why") or "") for o in p.get("open") or []):
+            url = p.get("url", "")
+            if url.startswith("https://") and " " not in url:
+                out.append(url)
+    return out
+

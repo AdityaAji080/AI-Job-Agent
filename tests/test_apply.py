@@ -436,3 +436,29 @@ def test_one_line_answers_must_fit_the_box():
     assert got is None and "characters" in why
     got, why = draft.check(f, {"answer": "I built retrieval pipelines.", "grounded_in": "cv"}, set())
     assert got is not None
+
+
+def test_packet_rebuilt_when_a_cover_letter_arrives(tmp_path, monkeypatch):
+    import json as _json
+
+    from jobagent.apply import packet
+    path = tmp_path / "p.json"
+    path.write_text(_json.dumps({"status": "needs_you", "bank": "b1",
+                                 "files": {"cv": "a/cv.pdf", "cover_letter": "not needed: x"}}))
+    job = {"cv": "a/cv.pdf", "cover_letter": "not needed: x"}
+    assert not packet._stale(path, "b1", job)
+    assert packet._stale(path, "b1", {**job, "cover_letter": "a/letter.pdf"})
+    path.write_text(_json.dumps({"status": "approved", "bank": "b1", "files": {}}))
+    assert not packet._stale(path, "b1", {**job, "cover_letter": "a/letter.pdf"})
+
+
+def test_letters_wanted_lists_forms_needing_a_letter(tmp_path, monkeypatch):
+    import json as _json
+
+    from jobagent.apply import packet
+    monkeypatch.setattr(packet, "packets_dir", lambda: tmp_path)
+    base = {"status": "needs_you", "open": [{"why": packet.LETTER_MISSING}]}
+    (tmp_path / "a.json").write_text(_json.dumps({**base, "url": "https://x/a", "files": {"cover_letter": "not needed: y"}}))
+    (tmp_path / "b.json").write_text(_json.dumps({**base, "url": "https://x/b", "files": {"cover_letter": "failed: z"}}))
+    (tmp_path / "c.json").write_text(_json.dumps({**base, "url": "https://x/c", "files": {"cover_letter": "l.pdf"}}))
+    assert packet.letters_wanted() == ["https://x/a"]
