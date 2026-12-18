@@ -424,3 +424,15 @@ def test_self_identification_wordings_and_age_range():
     assert age_option(["Under 25", "25 to 34", "35 to 44"], 41) == "35 to 44"
     assert age_option(["Under 30", "30+"], 41) == "30+"
     assert age_option(["Under 30", "30+"], 22) == "Under 30"
+
+
+def test_one_line_answers_must_fit_the_box():
+    from jobagent.apply import draft
+    from jobagent.apply.forms import Field
+
+    f = Field("q", "Describe your experience with LLMs", "text")
+    long = "I built retrieval pipelines. " * 12
+    got, why = draft.check(f, {"answer": long, "grounded_in": "cv"}, set())
+    assert got is None and "characters" in why
+    got, why = draft.check(f, {"answer": "I built retrieval pipelines.", "grounded_in": "cv"}, set())
+    assert got is not None
