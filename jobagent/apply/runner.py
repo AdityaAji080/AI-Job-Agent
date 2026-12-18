@@ -44,6 +44,8 @@ CONFIRMED = re.compile(r"thank(s| you) for (your )?appl|application (has been |w
                        r"application (is |was )?(complete|sent)|thank(s| you) for (submitting|your submission)", re.I)
 # The site turned the automatic submit down (Ashby's verification check): nothing was sent.
 REFUSED = re.compile(r"error verifying your application|couldn.?t verify (that )?you|verification failed", re.I)
+# The address the site moves to once an application is in (Greenhouse: .../confirmation).
+SUCCESS_URL = re.compile(r"/(confirmation|thank[-_]?you|thanks|success|application[-_]?submitted)(\b|/|\?|$)", re.I)
 SUCCESS_BLOCKS = "[class*='application-form-success'], [class*='success-container'], [data-testid*='success' i]"
 CAPTCHA_FRAMES = "iframe[src*='hcaptcha'], iframe[src*='recaptcha/api2/bframe'], iframe[src*='recaptcha/enterprise/bframe'], iframe[title*='challenge' i]"
 
@@ -223,6 +225,7 @@ class Page:
         self.page = page
         self.portal = portal
         self.entered: dict[str, str] = {}   # field key -> what was typed instead (a date for "Immediately")
+        self.start_url = ""                 # the form's own address, set before Submit
 
     # ------------------------------------------------------------ finding
 
@@ -554,6 +557,8 @@ class Page:
             pass
         for pg in pages:
             try:
+                if SUCCESS_URL.search(pg.url) and not SUCCESS_URL.search(self.start_url or ""):
+                    return True
                 if pg.locator(SUCCESS_BLOCKS).count():
                     return True
                 if CONFIRMED.search(pg.inner_text("body")):
@@ -716,8 +721,12 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
         res.problems.append("no submit button found")
         res.status = STOPPED
         return res
+    form.start_url = page.url
+    saw_captcha = False
     try:
-        button.click(timeout=10000)
+        # no_wait_after: don't sit up to 30 s waiting for the page to settle; the loop below
+        # looks for the confirmation twice a second.
+        button.click(timeout=10000, no_wait_after=True)
     except Exception as e:  # noqa: BLE001  (something covers the button)
         res.problems.append(f"couldn't press Submit ({type(e).__name__})")
         res.status = STOPPED
@@ -726,7 +735,7 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
     deadline = time.time() + 40
     while time.time() < deadline:
         try:
-            page.wait_for_timeout(1000)
+            page.wait_for_timeout(500)
         except Exception:  # noqa: BLE001  (the window was closed)
             res.problems.append("the window closed before a confirmation showed")
             res.status = STOPPED
@@ -740,10 +749,8 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
             res.status = STOPPED
             return res
         if form.captcha_showing():
-            res.problems.append("captcha after submit")
-            res.status = STOPPED
-            return _hand_over(page, form, res, wait_for_you, log)
-    res.problems.append("no confirmation after submitting")
+            saw_captcha = True      # keep looking: a captcha frame can flash up as the page changes
+    res.problems.append("captcha after submit" if saw_captcha else "no confirmation after submitting")
     res.status = STOPPED
     return _hand_over(page, form, res, wait_for_you, log)
 
