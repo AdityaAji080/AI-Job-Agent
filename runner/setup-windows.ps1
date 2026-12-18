@@ -20,8 +20,20 @@ param(
 $ErrorActionPreference = "Stop"
 $root = Join-Path $env:USERPROFILE "job-agent"
 New-Item -ItemType Directory -Force -Path $root | Out-Null
-foreach ($tool in "git", "python") {
-  if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is not installed or not on PATH." }
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw "Git is not installed: get Git for Windows (winget install Git.Git)." }
+# A real Python, not the Microsoft Store placeholder in WindowsApps (which only opens the Store).
+$python = $null
+foreach ($cand in @("py -3", "python")) {
+  $exe, $rest = $cand.Split(" ")
+  $cmd = Get-Command $exe -ErrorAction SilentlyContinue
+  if (-not $cmd -or $cmd.Source -like "*\WindowsApps\*") { continue }
+  $ver = & $exe $rest -c "import sys; print(sys.version_info >= (3, 11))" 2>$null
+  if ($ver -eq "True") { $python = $cand; break }
+}
+if (-not $python) {
+  throw ("Python 3.11 or newer is not installed (the 'python' command may be the Microsoft Store placeholder). " +
+         "Install it with: winget install Python.Python.3.12  (or from python.org, ticking 'Add python.exe to PATH'), " +
+         "then open a new PowerShell window and run this again.")
 }
 function Sync-Repo($repo, $dir) {
   if (Test-Path (Join-Path $dir ".git")) { git -C $dir pull --ff-only }
@@ -31,8 +43,13 @@ Sync-Repo $CodeRepo (Join-Path $root "code")
 Sync-Repo $DataRepo (Join-Path $root "data")
 
 $venv = Join-Path $root "venv"
-if (-not (Test-Path $venv)) { python -m venv $venv }
 $py = Join-Path $venv "Scripts\python.exe"
+if (-not (Test-Path $py)) {
+  if (Test-Path $venv) { Remove-Item -Recurse -Force $venv }   # left half-made by an earlier attempt
+  $exe, $rest = $python.Split(" ")
+  & $exe $rest -m venv $venv
+  if (-not (Test-Path $py)) { throw "Couldn't create the Python environment in $venv." }
+}
 & $py -m pip install --upgrade pip | Out-Null
 & $py -m pip install -r (Join-Path $root "code\requirements.txt") playwright
 & $py -m playwright install chromium
