@@ -18,6 +18,7 @@ as JOBAGENT_HOME:
   python -m jobagent.tracker applied              # applied jobs, for matching emails
   python -m jobagent.tracker snapshot snap.json   # the document the page shows
   python -m jobagent.tracker stale marks.json     # marks whose job has left jobs.csv
+  python -m jobagent.tracker silent [days]        # no reply after N days (30) -> no_response
 
 The search run archives marked jobs exactly as it does when you edit jobs.csv by hand.
 """
@@ -31,12 +32,17 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from jobagent import config
 
 OUTCOMES = ("rejected", "assessment", "interview", "offer")
+# Set by `silent`, not by an email: an application with no reply after SILENT_DAYS days is
+# counted as a rejection. A later email outcome still replaces it.
+NO_RESPONSE = "no_response"
+SILENT_DAYS = 30
+_OPEN = ("", "new")
 MARKS = ("yes", "no", "")
 
 
@@ -109,6 +115,32 @@ def apply_outcomes(outcomes: list[dict]) -> list[dict]:
                                 "file": str(path.relative_to(config.HOME)) if path.is_relative_to(config.HOME) else str(path)})
         if hit:
             _write(path, fields, rows)
+    return changed
+
+
+def mark_silent(days: int = SILENT_DAYS, today: date | None = None) -> list[dict]:
+    """Archived applications with no reply after `days` days get status no_response.
+
+    The clock starts on the date the job was archived as applied (the day after it was
+    marked, at the latest). Rows with any outcome already recorded are left alone.
+    """
+    today = today or date.today()
+    path = _archive()
+    fields, rows = _read(path)
+    changed = []
+    for r in rows:
+        if (r.get("status") or "").strip().lower() not in _OPEN:
+            continue
+        try:
+            since = date.fromisoformat((r.get("archived") or "").strip())
+        except ValueError:
+            continue
+        if (today - since).days >= days:
+            r["status"] = NO_RESPONSE
+            changed.append({"id": job_id(r["url"]), "company": r["company"], "role": r["role"],
+                            "applied_on": since.isoformat()})
+    if changed:
+        _write(path, fields, rows)
     return changed
 
 
@@ -220,6 +252,9 @@ def main(argv: list[str] | None = None) -> None:
         print(json.dumps({"changed": apply_outcomes(_load(arg))}, ensure_ascii=False, indent=1))
     elif cmd == "stale":
         print(json.dumps(stale_marks(_load(arg))))
+    elif cmd == "silent":
+        days = int(arg) if arg else SILENT_DAYS
+        print(json.dumps({"changed": mark_silent(days)}, ensure_ascii=False, indent=1))
     elif cmd == "applied":
         for j in applied_jobs():
             print("|".join([j["id"], j["company"], j["role"], j["applied_on"], j["status"]]))

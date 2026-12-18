@@ -1,0 +1,64 @@
+# The answer bank: answers to application questions that must never vary.
+# Lives at profile/answers.yaml in your private data repo.
+#
+# `python -m jobagent.apply prepare` answers each job's form from this file and from
+# cv_source.yaml, word for word. Anything left null is never guessed: a required question
+# that needs it goes to you instead. Answers marked for review (work authorisation,
+# legal questions, salary, consents) are always shown to you before anything is sent.
+
+name:
+  first: Jane
+  last: Doe
+  preferred: null          # null: leave "preferred name" blank
+
+phone:                     # by market; `default` for the rest
+  default: "+65 8000 0000"
+
+links:                     # empty: taken from cv_source.yaml's contact block
+  linkedin: ""
+  github: ""
+  website: ""
+
+location:
+  city: Singapore          # "Current location", "Where do you live?"
+  country: Singapore       # for dropdowns of countries
+
+# Per market. `status` answers "Which best describes your work status?".
+work_authorization:
+  Singapore: {authorized: false, sponsorship: true, status: "I require employer sponsorship in Singapore"}
+  Canada: {authorized: true, sponsorship: false, status: Canadian citizen}
+
+availability:
+  notice_period: Immediately
+  start_date: Immediately
+
+relocation: true           # or by market: {Singapore: true, India: false}
+how_heard: Company careers page
+current_employer: null
+current_salary: null
+
+consents:
+  interview_recording: null    # e.g. "Yes, I consent to be recorded"
+  privacy_policy: I agree
+  background_check: null
+
+legal:
+  criminal_record: null        # false = no convictions to declare
+  non_compete: false
+  over_18: true
+
+# Voluntary self-identification. Use "decline" to pick the form's decline option,
+# or the words of the option you want ("Male", "Asian"). null: optional questions
+# are left blank and required ones go to you.
+self_identification:
+  gender: decline
+  race: decline
+  hispanic_latino: decline
+  veteran: decline
+  disability: decline
+  sexual_orientation: decline
+  transgender: decline
+  pronouns: null
+  age_range: decline
+  visible_minority: decline
+  indigenous: decline

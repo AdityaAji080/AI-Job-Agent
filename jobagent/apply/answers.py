@@ -1,0 +1,263 @@
+"""Answers from the answer bank (profile/answers.yaml) and the CV source.
+
+Facts that must never vary between applications (contact details, work authorisation,
+notice period, self-identification) are answered here, by rules, word for word from the
+bank. Nothing here invents an answer: a bank entry left empty (null) means "ask me", and
+the question comes back unanswered so the job goes to the by-hand list.
+
+Every answer says where it came from:
+
+  bank      profile/answers.yaml
+  cv        profile/cv_source.yaml (name, contact details, education)
+  file      the tailored CV or cover letter
+  written   drafted for this job by the model (see draft.py), always shown for review
+  estimate  a salary figure judged for this job (see draft.py), always shown for review
+  skip      an optional question left blank on purpose
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import yaml
+
+from .forms import BOOLEAN, FILE, LOCATION, MULTI, SELECT, Field
+
+BANK, CV, FILE_SRC, WRITTEN, ESTIMATE, SKIP = "bank", "cv", "file", "written", "estimate", "skip"
+
+
+@dataclass
+class Answer:
+    value: str | list[str]
+    source: str
+    review: bool = False      # always shown to you before sending (legal and judgement calls)
+    note: str = ""
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class Missing:
+    """The bank is the place for this answer, and it is empty there: ask, don't guess."""
+    reason: str = "empty in the answer bank"
+
+
+MISSING = Missing()
+
+
+def load_bank(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+
+
+# ---------------------------------------------------------------- choosing options
+
+_DECLINE = re.compile(r"decline|prefer not|don.?t wish|do not wish|not to (say|answer|disclose)|rather not", re.I)
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(s).lower()).strip()
+
+
+def pick(options: list[str], wanted: str | bool | None) -> str | None:
+    """The option that says `wanted`: yes/no for a bool, "decline" for any decline
+    wording, otherwise an exact or unique containing match. None when unsure."""
+    if wanted is None or not options:
+        return None
+    if isinstance(wanted, bool):
+        word = "yes" if wanted else "no"
+        exact = [o for o in options if _norm(o) == word]
+        if exact:
+            return exact[0]
+        starts = [o for o in options if _norm(o).split(" ")[:1] == [word]]
+        return starts[0] if len(starts) == 1 else None
+    w = _norm(wanted)
+    if w in ("decline", "prefer not to say", "decline to self identify"):
+        hits = [o for o in options if _DECLINE.search(o)]
+        return hits[0] if hits else None
+    exact = [o for o in options if _norm(o) == w]
+    if exact:
+        return exact[0]
+    contains = [o for o in options if w and w in _norm(o)]
+    return contains[0] if len(contains) == 1 else None
+
+
+# ---------------------------------------------------------------- the job's country
+
+COUNTRIES = {
+    "Singapore": r"singapore",
+    "India": r"\bindia\b",
+    "Canada": r"\bcanad",
+    "United States": r"united states|\bu\.?s\.?a?\b|\bamerica",
+}
+
+
+def country_in(text: str, market: str = "") -> str:
+    """The country a question asks about; the job's market when it names none
+    ("the country where this position is based")."""
+    hits = [c for c, rx in COUNTRIES.items() if re.search(rx, text, re.I)]
+    if len(hits) == 1:
+        return hits[0]
+    return market if market in COUNTRIES and not hits else ""
+
+
+# ---------------------------------------------------------------- rules
+
+def _bank(bank: dict, *path):
+    node = bank
+    for p in path:
+        if not isinstance(node, dict):
+            return None
+        node = node.get(p)
+    return node
+
+
+def _url(v: str) -> str:
+    v = (v or "").strip()
+    return v if not v or v.startswith("http") else "https://" + v
+
+
+def _fit(f: Field, value, source: str, review: bool = False, note: str = "") -> Answer | None:
+    """Fit a bank value to the field: an option for selects, Yes/No for booleans.
+
+    MISSING when the bank has no value; None when it has one but no option says it
+    (the model may then map it to the form's own wording, for review)."""
+    if value is None or value == "":
+        return MISSING
+    if f.kind in (SELECT, BOOLEAN):
+        chosen = pick(f.options, value)
+        if chosen is None:
+            return None
+        return Answer(chosen, source, review, note)
+    if f.kind == MULTI:
+        chosen = pick(f.options, value if isinstance(value, (str, bool)) else str(value))
+        return Answer([chosen], source, review, note) if chosen else None
+    if isinstance(value, bool):
+        value = "Yes" if value else "No"
+    return Answer(str(value), source, review, note)
+
+
+# (label pattern, handler). The first pattern that matches decides; a handler returning
+# None means "no grounded answer" (the field then goes to the model or to you).
+Rule = tuple[re.Pattern, callable]
+
+
+def _rules() -> list[Rule]:
+    R = lambda rx: re.compile(rx, re.I)
+    name = lambda ctx: ctx["source"].get("name", "").split()
+
+    def auth(f, ctx):
+        c = country_in(f.label + " " + f.description, ctx["market"])
+        entry = _bank(ctx["bank"], "work_authorization", c) if c else None
+        if not entry:
+            return Missing(f"no work authorisation entry for {c or 'this country'}")
+        sponsorship = re.search(r"sponsor|visa|permit", f.label, re.I)
+        authorised = re.search(r"authori[sz]ed|eligible|legally|right to work|permitted", f.label, re.I)
+        if f.kind in (SELECT, MULTI) and len(f.options) > 2:
+            # "Which best describes your work status?": the bank's status words.
+            return _fit(f, entry.get("status"), BANK, True, c)
+        if sponsorship and not (authorised and "without" in f.label.lower()):
+            return _fit(f, entry.get("sponsorship"), BANK, True, c)
+        if authorised:
+            return _fit(f, entry.get("authorized"), BANK, True, c)
+        return None
+
+    def files(f, ctx):
+        if re.search(r"cover", f.label, re.I):
+            return Answer(ctx["letter"], FILE_SRC) if ctx.get("letter") else (
+                Missing("no cover letter was written for this job") if f.required else Answer("", SKIP))
+        return Answer(ctx["cv"], FILE_SRC) if ctx.get("cv") else Missing("no tailored CV")
+
+    def eeo(key):
+        def h(f, ctx):
+            v = _bank(ctx["bank"], "self_identification", key)
+            if v is None and not f.required:
+                return Answer("", SKIP, note="not answered in the bank; left blank")
+            if v is None:
+                return Missing("self-identification answer missing from the bank")
+            return _fit(f, v, BANK)
+        return h
+
+    def bank(*path, review=False):
+        return lambda f, ctx: _fit(f, _bank(ctx["bank"], *path), BANK, review)
+
+    def phone(f, ctx):
+        phones = _bank(ctx["bank"], "phone") or {}
+        v = phones.get(ctx["market"]) or phones.get("default") or ctx["source"].get("contact", {}).get("phone")
+        return _fit(f, v, BANK if phones else CV)
+
+    def link(kind):
+        def h(f, ctx):
+            v = _bank(ctx["bank"], "links", kind) or ctx["source"].get("contact", {}).get(kind)
+            return _fit(f, _url(v), CV) if v else (MISSING if f.required else Answer("", SKIP))
+        return h
+
+    return [
+        (R(r"^(legal )?first name|^given name"), lambda f, ctx: _fit(f, _bank(ctx["bank"], "name", "first") or (name(ctx)[:1] or [None])[0], BANK)),
+        (R(r"^(legal )?last name|^surname|^family name"), lambda f, ctx: _fit(f, _bank(ctx["bank"], "name", "last"), BANK)),
+        (R(r"preferred (first )?name"), lambda f, ctx: (_bank(ctx["bank"], "name", "preferred") and _fit(f, _bank(ctx["bank"], "name", "preferred"), BANK)) or Answer("", SKIP)),
+        (R(r"^(full )?name$"), lambda f, ctx: _fit(f, ctx["source"].get("name"), CV)),
+        (R(r"e-?mail"), lambda f, ctx: _fit(f, ctx["source"].get("contact", {}).get("email"), CV)),
+        (R(r"phone|mobile"), phone),
+        (R(r"resume|\bcv\b|cover letter"), lambda f, ctx: files(f, ctx) if f.kind == FILE else None),
+        (R(r"linked ?in"), link("linkedin")),
+        (R(r"git ?hub|gitlab"), link("github")),
+        (R(r"^(personal )?(website|portfolio)( url)?$"), link("website")),
+        (R(r"^twitter|^x url"), lambda f, ctx: MISSING if f.required else Answer("", SKIP)),
+        (R(r"sponsor|authori[sz]ed to work|eligible to work|legally|right to work|work permit|work(ing)? (status|rights)|visa"), auth),
+        (R(r"notice period"), bank("availability", "notice_period")),
+        (R(r"start date|earliest.*start|when can you start|available to start"), bank("availability", "start_date")),
+        (R(r"relocat"), lambda f, ctx: _fit(f, (_bank(ctx["bank"], "relocation", ctx["market"])
+                                               if isinstance(_bank(ctx["bank"], "relocation"), dict)
+                                               else _bank(ctx["bank"], "relocation")), BANK)),
+        (R(r"how did you (hear|find)|where did you (hear|find)|referr?al source|^source$"), bank("how_heard")),
+        (R(r"current(ly)? (company|employer)|^org$"), bank("current_employer")),
+        (R(r"(current|base) salary(?! currency)"), bank("current_salary", review=True)),
+        (R(r"recording consent|consent to be recorded|record(ing)? (of )?(the |your )?interview"), bank("consents", "interview_recording")),
+        (R(r"background check"), bank("consents", "background_check", review=True)),
+        (R(r"convict|criminal"), bank("legal", "criminal_record", review=True)),
+        (R(r"non-?compete|restrictive covenant"), bank("legal", "non_compete", review=True)),
+        (R(r"18 years|age of 18|legal age"), bank("legal", "over_18")),
+        (R(r"previously (worked|been employed|applied)|ever worked (for|at)"), lambda f, ctx: _fit(f, False, BANK, True, "no earlier application on record")),
+        (R(r"\bgender\b"), eeo("gender")),
+        (R(r"hispanic|latin"), eeo("hispanic_latino")),
+        (R(r"\brace\b|ethnic"), eeo("race")),
+        (R(r"veteran"), eeo("veteran")),
+        (R(r"disab"), eeo("disability")),
+        (R(r"sexual orientation"), eeo("sexual_orientation")),
+        (R(r"transgender"), eeo("transgender")),
+        (R(r"pronoun"), eeo("pronouns")),
+        (R(r"age range|your age"), eeo("age_range")),
+        (R(r"visible minority"), eeo("visible_minority")),
+        (R(r"indigenous|aboriginal|first nations"), eeo("indigenous")),
+        (R(r"privacy|data (processing|protection)|i (agree|acknowledge)|\bterms\b"), bank("consents", "privacy_policy", review=True)),
+        (R(r"^(current )?location$|where are you (currently )?(based|located)|city of residence|permanently reside|currently reside"),
+         lambda f, ctx: _fit(f, _bank(ctx["bank"], "location", "city") if f.kind != SELECT else _bank(ctx["bank"], "location", "country") or _bank(ctx["bank"], "location", "city"), BANK)),
+    ]
+
+
+RULES = _rules()
+
+
+def answer_by_rule(f: Field, ctx: dict) -> Answer | Missing | None:
+    """The bank's answer to a field; MISSING when the bank should hold it and doesn't
+    (it goes to you); None when no rule covers it (the model may draft it).
+
+    ctx: {"bank", "source" (cv_source.yaml), "market", "cv", "letter"}
+    """
+    if f.kind == LOCATION and not re.search(r"reside|based|located|city", f.label, re.I):
+        return _fit(f, _bank(ctx["bank"], "location", "city"), BANK)
+    if f.kind == FILE and not re.search(r"resume|\bcv\b|cover", f.label, re.I):
+        return Missing("asks for an extra file") if f.required else Answer("", SKIP, note="optional upload left out")
+    for rx, handler in RULES:
+        if rx.search(f.label):
+            return handler(f, ctx)
+    return None
+
+
+def is_salary(f: Field) -> bool:
+    return bool(re.search(r"salary|compensation|pay (expectation|range)|expected (pay|ctc)|\bctc\b", f.label, re.I)) \
+        and not re.search(r"current|base salary currency|last bonus", f.label, re.I)
