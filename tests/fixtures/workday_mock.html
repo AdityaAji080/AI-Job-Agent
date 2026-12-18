@@ -28,8 +28,13 @@ const PAGES = {
     {id:"extension", label:"Phone Extension", type:"text", req:false},
   ],
   "My Experience": [
+    {id:"jobTitle", label:"Job Title", type:"text", req:true, prefill:"Machine Learning Engineer"},
+    {id:"companyName", label:"Company", type:"text", req:true, prefill:"Other Co Ltd"},
+    {id:"location", label:"Location", type:"text", req:false, prefill:"Somewhere"},
+    {id:"schoolName", label:"School or University", type:"text", req:true, prefill:"Data Science, Example University"},
+    {id:"degree", label:"Degree", type:"listbox", req:true, options:["(Bachelor's Degree (\u226516 years))","(Master's Degree (\u226518 years))","(Other)"]},
     {id:"resume", label:"Resume/CV", type:"file", req:true},
-    {id:"jobTitle", label:"Job Title", type:"text", req:false, prefill:"Machine Learning Engineer"},
+    {id:"linkedInAccount", label:"LinkedIn", type:"text", req:false, check:/^https:\/\/www\.linkedin\.com\/in\//, msg:"Invalid LinkedIn URL"},
   ],
   "Application Questions": [
     {id:"q1", label:"Are you legally authorized to work in Canada?", type:"listbox", req:true, options:["Yes","No"]},
@@ -157,8 +162,10 @@ function render(){
   app.querySelector("[data-automation-id=click_filter]").onclick = () => {
     let bad = false;
     for (const q of questions(name)) {
-      if (q.req && !(S.answers[q.id] ?? q.prefill)) { bad = true;
-        app.querySelector(`[data-automation-id="formField-${q.id}"] .err`).outerHTML = `<div data-automation-id="errorMessage">${q.label} is required</div>`; }
+      const v = S.answers[q.id] ?? q.prefill;
+      const why = q.req && !v ? `${q.label} is required` : (v && q.check && !q.check.test(v) ? q.msg : "");
+      if (why) { bad = true;
+        app.querySelector(`[data-automation-id="formField-${q.id}"] .err`).outerHTML = `<div data-automation-id="errorMessage"><span>Error:</span> ${why}</div>`; }
     }
     if (!bad) { S.step += 1; S.loading = true; render(); }
   };
