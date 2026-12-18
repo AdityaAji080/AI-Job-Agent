@@ -118,4 +118,15 @@ def test_record_never_requeues_a_pressed_but_unconfirmed_submit(home):
     res2 = runner.RunResult(id="j2", company="C", role="R", status=runner.STOPPED, at=runner.now(), submit=True,
                             problems=["captcha after submit"], pressed_submit=True)
     runner.record(p2, res2)
-    assert p2["status"] == "approved"
+    assert p2["status"] == "by_hand"        # a captcha after Submit may hide a page that went through
+
+
+def test_record_keeps_a_packet_marked_sent_meanwhile(home):
+    import json as _json
+
+    from jobagent.apply import runner
+    (home / "data" / "packets" / "j3.json").write_text(_json.dumps({"id": "j3", "status": "submitted"}))
+    p = {"id": "j3", "status": "approved", "fields": []}
+    res = runner.RunResult(id="j3", company="C", role="R", status=runner.STOPPED, at=runner.now(), submit=True)
+    runner.record(p, res)
+    assert _json.loads((home / "data" / "packets" / "j3.json").read_text())["status"] == "submitted"
