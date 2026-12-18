@@ -66,7 +66,16 @@ button,input,select{font:inherit;color:inherit}
     </div>
     <div id="syncMsg" style="margin-top:8px"></div>
   </section>
+  <section class="box" id="runBox">
+    <div><b>Send applications</b></div>
+    <div id="runInfo" style="margin-top:4px">Checking whether this window can run the applier…</div>
+    <div class="sync" id="runBtns"></div>
+    <pre id="runLog" hidden></pre>
+  </section>
 </aside>
+<style>
+#runLog{margin:10px 0 0;max-height:220px;overflow:auto;background:#0c0f12;color:#c6ced5;border-radius:8px;padding:10px;font:12px/1.45 ui-monospace,Consolas,monospace;white-space:pre-wrap}
+</style>
 <style>
 .tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
 .tabs{display:flex;background:var(--panel);border-radius:10px;padding:3px}
@@ -132,6 +141,7 @@ button,input,select{font:inherit;color:inherit}
   <p class="note">Marks save here at once and reach <code>jobs.csv</code> at the next sync. The next search run archives them, as before; archived applications stay in the Applied tab.</p>
 </section>
 </main>
+<script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
 <script>
 {
 let REPO = "", GOAL = 6; const MKTORDER = ["Singapore","India","Canada","United States"];
@@ -353,6 +363,88 @@ async function wire(triggerId){
     $("syncBtn").title = "Not available in this view";
   }
 }
+
+// ---- Send applications: runs the applier on this PC, from the tracker's desktop app.
+(async () => {
+  const info = $("runInfo"), btns = $("runBtns"), log = $("runLog");
+  const say = t => { info.textContent = t; };
+  const button = (label, pri, onclick) => { const b = document.createElement("button"); b.type = "button"; b.className = "btn" + (pri ? " pri" : ""); b.textContent = label; b.addEventListener("click", onclick); btns.appendChild(b); return b; };
+  const desktop = await claude.use("desktop");
+  if(!desktop || !desktop.childProcess){
+    let st = "unavailable";
+    try{ st = desktop && desktop.install ? await desktop.install.state() : "unavailable"; }catch(e){}
+    const open = st === "installed" && desktop.install.open;
+    if(st === "available" || open){
+      say("Applications are sent from the tracker's desktop app on your PC, which runs the applier there.");
+      const b = button(open ? "Open the desktop app" : "Install as app", true, async () => {
+        b.disabled = true;
+        try{ await desktop.install[open ? "open" : "request"](); }catch(e){}
+        b.disabled = false;
+      });
+    } else {
+      say("To send applications from here, open this page in the Claude desktop app on your PC and install it as an app.");
+    }
+    return;
+  }
+  let plat = "";
+  try{ plat = await desktop.os.platform(); }catch(e){}
+  if(plat !== "win32"){ say("The applier is set up on your Windows PC: open the tracker app there."); return; }
+
+  let root = "", proc = null;
+  const ready = async () => {
+    btns.textContent = "";
+    try{ root = (await desktop.os.homedir()) + "\\job-agent"; }
+    catch(e){ say("This app can't run programs here: " + (e && e.message || e)); return; }
+    const script = root + "\\code\\runner\\run-applications.ps1";
+    if(!(await desktop.fs.exists(script).catch(() => false))){ say("The applier isn't set up on this PC yet (runner\\setup-windows.ps1 sets it up)."); return; }
+    const nApproved = Object.values(packets).filter(p => p.status === "approved").length
+      + Object.values(approvals).filter(a => a && a.decision === "approve" && packets[a.id] && packets[a.id].status !== "approved").length;
+    say(`${nApproved} approved application${nApproved === 1 ? "" : "s"} ready. "Apply now" opens a browser on this PC and sends up to 15; any form that stops waits 10 minutes for you. Keep this window open while it runs.`);
+    const go = button("Apply now", true, () => run(true));
+    const test = button("Test run (sends nothing)", false, () => run(false));
+    const stop = button("Stop", false, () => { if(proc) proc.kill().catch(() => {}); });
+    stop.hidden = true;
+
+    async function run(submit){
+      go.disabled = test.disabled = true; stop.hidden = false;
+      log.hidden = false; log.textContent = "";
+      const add = t => { log.textContent = (log.textContent + t).split("\n").slice(-400).join("\n"); log.scrollTop = log.scrollHeight; };
+      const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Max", "15", "-WaitMinutes", "10"];
+      if(submit) args.push("-Submit");
+      // approvals made on this page since the last sync go with the run
+      const pending = Object.values(approvals).filter(a => a && a.id && a.decision);
+      if(pending.length){
+        const file = root + "\\page-approvals.json";
+        try{ await desktop.fs.writeFile(file, JSON.stringify(pending), "utf8"); args.push("-Approvals", file); }
+        catch(e){ add("Couldn't pass on this page's approvals: " + (e && e.message || e) + "\n"); }
+      }
+      say(submit ? "Sending applications… a browser window opens on this PC." : "Test run: filling forms without sending…");
+      proc = desktop.childProcess.spawn("powershell.exe", args);
+      proc.stdout.on("data", add); proc.stderr.on("data", add);
+      proc.on("error", e => { add("\n" + (e && e.message || e) + "\n"); });
+      proc.on("exit", code => {
+        proc = null; go.disabled = test.disabled = false; stop.hidden = true;
+        say(code === 0 ? "Finished. Results reach this page with the sync, which starts now if it can." : `Stopped (exit code ${code}). The log above says where.`);
+        const sb = $("syncBtn"); if(code === 0 && sb && !sb.disabled) sb.click();
+      });
+    }
+  };
+  let state = "unavailable";
+  try{ state = await desktop.permissions.state("full-access"); }catch(e){}
+  if(state === "granted") return ready();
+  if(state === "denied"){
+    say("This app isn't allowed to run programs on this PC.");
+    button("Change permissions", false, () => desktop.permissions.manage().catch(() => {}));
+    return;
+  }
+  say("To send applications, this app needs permission to run the applier on this PC.");
+  const ask = button("Allow", true, async () => {
+    ask.disabled = true;
+    try{ const r = await desktop.permissions.request(["full-access"]); if(r["full-access"] === "granted") return ready(); say("Not allowed, so the applier can't run from here."); }
+    catch(e){ say("Couldn't ask: " + (e && e.message || e)); }
+    ask.disabled = false;
+  });
+})();
 }
 </script>
 </body>
