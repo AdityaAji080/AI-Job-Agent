@@ -120,13 +120,64 @@ def same(wanted, got, kind: str) -> bool:
     if isinstance(wanted, list):
         return sorted(_norm(w) for w in wanted) == sorted(_norm(g) for g in (got if isinstance(got, list) else [got]))
     if kind == LOCATION:
-        # Location pickers show the place they matched: "Bedford, NS, Canada" for "Bedford, Nova Scotia, Canada".
+        # Location pickers show the place they matched: "Kingston, ON, Canada" for "Kingston, Ontario, Canada".
         first = _norm(str(wanted).split(",")[0])
         return bool(first) and first in _norm(got)
     w, g = _norm(wanted), _norm(got)
     if kind in (TEXT, LONG_TEXT) and w.startswith("https://") and not g.startswith("http"):
         g = "https://" + g
     return w == g
+
+
+_STATES = {"nova scotia": "ns", "new brunswick": "nb", "ontario": "on", "british columbia": "bc", "quebec": "qc",
+           "alberta": "ab", "manitoba": "mb", "saskatchewan": "sk", "kerala": "kl", "karnataka": "ka"}
+
+
+def _words(s: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9+]+", _norm(s)))
+
+
+def best_option(options: list[str], value: str, kind: str = SELECT) -> int | None:
+    """Index of the dropdown option that matches the answer, or None when none fits well enough.
+    Exact text first, then the option that starts with or contains the answer (or the
+    answer the option), then for places the option with the same city and the same
+    province or country ("Kingston, ON, Canada" for "Kingston, Ontario, Canada")."""
+    want = _norm(value)
+    if not want:
+        return None
+    texts = [_norm(o) for o in options]
+    for i, t in enumerate(texts):
+        if t == want:
+            return i
+    if kind == LOCATION:
+        parts = [_norm(x) for x in str(value).split(",") if x.strip()]
+        city, rest = parts[0], parts[1:]
+        extra = set()
+        for r in rest:
+            extra |= {r, _STATES.get(r, r)}
+        scored = []
+        for i, t in enumerate(texts):
+            bits = [b.strip() for b in t.split(",")]
+            if not bits or bits[0] != city:
+                continue
+            hits = sum(1 for b in bits[1:] if b in extra)
+            if rest and not hits:
+                continue        # same city name elsewhere (Kingston, Jamaica)
+            scored.append((hits, -len(t), i))
+        return max(scored)[2] if scored else None
+    for i, t in enumerate(texts):
+        if re.match(re.escape(want) + r"\b", t) or re.match(re.escape(t) + r"\b", want):
+            return i
+    w = _words(value)
+    scored = []
+    for i, t in enumerate(texts):
+        o = _words(t)
+        if not o:
+            continue
+        share = len(w & o) / len(w | o)
+        if share >= 0.6:
+            scored.append((share, i))
+    return max(scored)[1] if scored else None
 
 
 # ---------------------------------------------------------------- the browser
@@ -155,17 +206,18 @@ class Page:
             if c.count():
                 return c.first
         if self.portal == "greenhouse":
-            for group in (f"[aria-labelledby={_css_str('upload-label-' + key)}]", f"[aria-labelledby={_css_str(key + '-label')}]"):
-                c = page.locator(group)
-                if c.count():
-                    return c.first.locator("xpath=ancestor-or-self::div[contains(@class,'field-wrapper')][1]").first \
-                        if c.first.locator("xpath=ancestor::div[contains(@class,'field-wrapper')]").count() else c.first
-            ids = [key] + (["candidate-location"] if key == "location" else [])
+            # demographic questions are keyed demographic_<id> in the packet, <id> on the page
+            keys = [key] + ([key.split("_", 1)[1]] if key.startswith("demographic_") else [])
+            for k in keys:
+                for group in (f"[aria-labelledby={_css_str('upload-label-' + k)}]", f"[aria-labelledby={_css_str(k + '-label')}]"):
+                    c = page.locator(group)
+                    if c.count():
+                        return self._wrap(c.first, k)
+            ids = keys + (["candidate-location"] if key == "location" else [])
             for i in ids:
                 el = self._by_id(i)
                 if el is not None:
-                    wrap = el.first.locator("xpath=ancestor::div[contains(@class,'field-wrapper')][1]")
-                    return wrap.first if wrap.count() else el.first.locator("xpath=..")
+                    return self._wrap(el.first, i)
         if self.portal == "lever":
             for sel in (f"[name={_css_str(key)}]", f"[name={_css_str(key + '[]')}]"):
                 el = page.locator(sel)
@@ -189,6 +241,17 @@ class Page:
             return el.first.locator("xpath=..")
         return None
 
+    def _wrap(self, el, key: str):
+        """The block around a Greenhouse control: its field-wrapper, else the nearest
+        block that also holds the control's label (the self-identification section has
+        no field-wrapper), else the control's parent."""
+        for xp in ("xpath=ancestor-or-self::div[contains(@class,'field-wrapper')][1]",
+                   f"xpath=ancestor::div[.//*[@id={_xpath_str(key + '-label')}]][1]"):
+            w = el.locator(xp)
+            if w.count():
+                return w.first
+        return el.locator("xpath=..")
+
     # ------------------------------------------------------------ filling
 
     def fill(self, f: dict, value) -> str:
@@ -210,18 +273,27 @@ class Page:
             return ""
         sel = c.locator("select")
         if sel.count():
-            if kind == MULTI:
-                sel.first.select_option(label=values)
-            else:
-                sel.first.select_option(label=values[0])
+            labels = [t.strip() for t in sel.first.locator("option").all_text_contents()]
+            picked = []
+            for v in values if kind == MULTI else values[:1]:
+                i = best_option(labels, v, kind)
+                if i is None:
+                    return f"no option {v!r} in the list"
+                picked.append(labels[i])
+            sel.first.select_option(label=picked if kind == MULTI else picked[0])
+            self._picked(f, value, picked, kind)
             return ""
         if kind in (TEXT, LONG_TEXT):
             tel = c.locator("input[type=tel]")
             if tel.count():
                 return self._phone(c, tel.first, values[0])
         combo = c.locator("input[role=combobox], input.select__input, input[aria-autocomplete=list], input.location-input")
-        if combo.count() and kind not in (TEXT, LONG_TEXT):
-            return self._combobox(combo.first, values, kind)
+        if combo.count() and kind != LONG_TEXT:
+            # a dropdown that searches as you type: always pick one of its options
+            note, picked = self._combobox(combo.first, values, kind)
+            if picked:
+                self._picked(f, value, picked, kind)
+            return note
         pressed = c.locator("button[aria-pressed], button[data-option]")
         if pressed.count() and kind in (BOOLEAN, SELECT, MULTI):
             return self._click_options(c, values)
@@ -263,7 +335,7 @@ class Page:
             code = next((k for k in sorted(self.COUNTRY_BY_CODE, key=len, reverse=True) if number.startswith(k)), "")
             if not code:
                 return "phone: can't tell the country from the number"
-            note = self._combobox(country.first, [self.COUNTRY_BY_CODE[code]], SELECT)
+            note, _ = self._combobox(country.first, [self.COUNTRY_BY_CODE[code]], SELECT)
             if note:
                 return "phone country: " + note
         tel.fill(number)
@@ -298,37 +370,77 @@ class Page:
             hit.check(force=True)
         return ""
 
-    def _combobox(self, el, values: list[str], kind: str) -> str:
+    def _picked(self, f: dict, wanted, picked: list[str], kind: str) -> None:
+        """Remember the option text chosen, so the read-back compares against what the page shows."""
+        if kind == LOCATION:
+            return          # read-back for places already allows the page's own spelling
+        got = picked if kind == MULTI else picked[0]
+        if not same(wanted, got, kind):
+            self.entered[f["key"]] = got
+
+    def _options(self, el):
+        """The options of the list this box controls. Scoped to that list, because other
+        dropdowns on the page (the phone country picker) keep their options in the page too."""
         page = self.page
+        sel = "[role=option], [class*='select__option'], .dropdown-results > div"
+        for attr in ("aria-controls", "aria-owns"):
+            ref = el.get_attribute(attr)
+            if ref:
+                box = page.locator(f"[id={_css_str(ref)}]")
+                if box.count():
+                    return box.first.locator(sel)
+        eid = el.get_attribute("id")
+        if eid:
+            box = page.locator(f"[id={_css_str('react-select-' + eid + '-listbox')}]")
+            if box.count():
+                return box.first.locator(sel)
+        # no list named: the options next to the box (Lever's location results), then any shown
+        near = el.locator("xpath=ancestor::*[position()<=4]").last.locator(sel)
+        if near.count():
+            return near
+        return page.locator(sel).locator("visible=true")
+
+    def _click(self, el) -> None:
+        try:
+            el.click(timeout=5000)
+        except Exception:
+            el.focus()      # a label or overlay sits on top of the box (seen on Greenhouse)
+
+    def _combobox(self, el, values: list[str], kind: str) -> tuple[str, list[str]]:
+        """Type into a searching dropdown and click the option that matches. Returns (note, picked)."""
+        page = self.page
+        picked: list[str] = []
         for v in values:
-            el.click()
-            if kind != MULTI:
-                el.fill("")     # in a multi-select, clearing would remove the last choice
-            typed = v.split(",")[0] if kind == LOCATION else v
-            el.type(typed, delay=40)
-            want = re.compile(r"^\s*" + re.escape(v) + r"\s*$", re.I)
-            loose = re.compile(re.escape(typed), re.I)
-            deadline = time.time() + (10 if kind == LOCATION else 5)
-            pick = None
-            while time.time() < deadline:
-                page.wait_for_timeout(300)
-                opts = page.locator("[role=option], [class*='select__option'], .dropdown-results > div")
-                exact = opts.filter(has_text=want)
-                if exact.count():
-                    pick = exact.first
+            pick_text = None
+            tries = [v.split(",")[0].strip()] if kind == LOCATION else [v]
+            if kind != LOCATION and len(v) > 25:
+                tries.append(" ".join(v.split()[:2]))      # long answers: search by the first words
+            for typed in tries:
+                self._click(el)
+                if kind != MULTI:
+                    el.fill("")     # in a multi-select, clearing would remove the last choice
+                el.type(typed, delay=40)
+                deadline = time.time() + (10 if kind == LOCATION else 5)
+                while time.time() < deadline:
+                    page.wait_for_timeout(400)
+                    opts = self._options(el)
+                    texts = [t.strip() for t in opts.all_text_contents()]
+                    i = best_option(texts, v, kind)
+                    if i is not None:
+                        opts.nth(i).click()
+                        pick_text = texts[i]
+                        break
+                if pick_text:
                     break
-                if kind == LOCATION and opts.filter(has_text=loose).count():
-                    pick = opts.filter(has_text=loose).first
-                    break
-            if pick is None:
                 page.keyboard.press("Escape")
-                if kind == LOCATION:
-                    el.fill(v)      # no suggestion came up: leave the place as typed
+            if pick_text is None:
+                if kind == LOCATION and "location-input" in (el.get_attribute("class") or ""):
+                    el.fill(v)      # Lever takes a place as typed when it has no suggestion
                     continue
-                return f"no option {v!r} in the list"
-            pick.click()
+                return f"no option matching {v!r} in the dropdown", picked
+            picked.append(pick_text)
             page.wait_for_timeout(300)
-        return ""
+        return "", picked
 
     # ------------------------------------------------------------ reading back
 
@@ -401,6 +513,10 @@ class Page:
             if loc.count() and loc.first.is_visible():
                 return loc.first
         return None
+
+
+def _xpath_str(s: str) -> str:
+    return "'" + s + "'" if "'" not in s else '"' + s + '"'
 
 
 def _css_str(s: str) -> str:
@@ -482,6 +598,14 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
         except Exception as e:  # noqa: BLE001
             note = f"couldn't fill: {type(e).__name__}: {str(e).splitlines()[0][:120]}"
         res.fields.append(FieldResult(f["key"], f.get("label", ""), value, note=note))
+    # Some questions appear only after an earlier answer (Greenhouse shows Race once
+    # "Hispanic or Latino" is answered): try the ones not found once more.
+    for f, r in zip(fields, res.fields):
+        if r.note == "field not found on the page":
+            try:
+                r.note = form.fill(f, wanted_value(f))
+            except Exception as e:  # noqa: BLE001
+                r.note = f"couldn't fill: {type(e).__name__}: {str(e).splitlines()[0][:120]}"
     page.wait_for_timeout(800)
     for f, r in zip(fields, res.fields):
         try:
@@ -580,6 +704,24 @@ def record(p: dict, res: RunResult) -> None:
     (packets_dir() / f"{res.id}.json").write_text(json.dumps(p, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def _browser(pw, headless: bool, profile_dir: Path | None, log=print):
+    """Playwright's own Chromium; Microsoft Edge (also Chromium) when it won't start, as on
+    some Windows PCs where the bundled browser can't open a visible window."""
+    view = {"width": 1280, "height": 900}
+    last = None
+    for channel in (None, "msedge", "chrome"):
+        opts = {"headless": headless, **({"channel": channel} if channel else {})}
+        try:
+            if profile_dir:
+                return pw.chromium.launch_persistent_context(str(profile_dir), viewport=view, **opts)
+            return pw.chromium.launch(**opts).new_context(viewport=view)
+        except Exception as e:  # noqa: BLE001
+            last = e
+            log(f"{'Bundled Chromium' if channel is None else channel} didn't start "
+                f"({str(e).splitlines()[0][:100]}); trying the next browser.")
+    raise RuntimeError(f"no browser would start: {last}")
+
+
 def run(submit: bool = False, max_jobs: int = 10, only: list[str] | None = None, headless: bool = True,
         wait_for_you: int = 0, profile_dir: Path | None = None, keep_html: bool = False, log=print) -> dict:
     """Fill (and with submit=True, send) approved packets. Returns counts by result."""
@@ -592,11 +734,7 @@ def run(submit: bool = False, max_jobs: int = 10, only: list[str] | None = None,
     shots = runs_dir() / now()[:10]
     log(f"{'Applying to' if submit else 'Dry run (nothing is sent) for'} {len(jobs)} job(s).")
     with sync_playwright() as pw:
-        if profile_dir:
-            ctx = pw.chromium.launch_persistent_context(str(profile_dir), headless=headless,
-                                                        viewport={"width": 1280, "height": 900})
-        else:
-            ctx = pw.chromium.launch(headless=headless).new_context(viewport={"width": 1280, "height": 900})
+        ctx = _browser(pw, headless, profile_dir, log)
         for p in jobs:
             page = ctx.new_page()
             res = run_one(page, p, submit, shots, wait_for_you if not headless else 0, log, keep_html)

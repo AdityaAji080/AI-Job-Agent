@@ -100,6 +100,25 @@ def pick(options: list[str], wanted: str | bool | None) -> str | None:
     return contains[0] if len(contains) == 1 else None
 
 
+def age_option(options: list[str], age) -> str | None:
+    """The age-range option ("25-34", "25 to 34", "65+") that holds `age`."""
+    try:
+        n = int(str(age).strip())
+    except ValueError:
+        return None
+    for o in options:
+        m = re.search(r"(\d+)\s*(?:-|–|to)\s*(\d+)", o)
+        if m and int(m.group(1)) <= n <= int(m.group(2)):
+            return o
+        m = re.search(r"(\d+)\s*(?:\+|or older|and (?:over|above))", o)
+        if m and n >= int(m.group(1)):
+            return o
+        m = re.search(r"(?:under|below|less than)\s*(\d+)", o, re.I)
+        if m and n < int(m.group(1)):
+            return o
+    return None
+
+
 # ---------------------------------------------------------------- the job's country
 
 COUNTRIES = {
@@ -226,7 +245,19 @@ def _rules() -> list[Rule]:
                 return Answer("", SKIP, note="not answered in the bank; left blank")
             if v is None:
                 return Missing("self-identification answer missing from the bank")
-            return _fit(f, v, BANK)
+            # A list gives the answer first, then other wordings forms use for it
+            # ("Prefer not to say" / "Decline to self-identify"): the first wording a form offers is chosen.
+            wordings = v if isinstance(v, list) else [v]
+            if f.kind in (SELECT, BOOLEAN, MULTI) and f.options:
+                if key == "age_range":
+                    rng = age_option(f.options, wordings[0])
+                    if rng:
+                        return Answer([rng] if f.kind == MULTI else rng, BANK)
+                for w in wordings:
+                    got = _fit(f, w, BANK)
+                    if isinstance(got, Answer):
+                        return got
+            return _fit(f, wordings[0], BANK)
         return h
 
     def bank(*path, review=False):
