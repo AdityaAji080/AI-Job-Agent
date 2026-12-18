@@ -54,6 +54,15 @@ if (-not (Test-Path $py)) {
 & $py -m pip install -r (Join-Path $root "code\requirements.txt") playwright
 & $py -m playwright install chromium
 
+# Workday jobs need an account at each employer; the runner makes them with your email and
+# one password, kept in Windows Credential Manager (never in the data repo).
+Push-Location (Join-Path $root "code")
+try {
+  $env:JOBAGENT_HOME = Join-Path $root "data"
+  $have = & $py -c "from jobagent import config; from jobagent.cv.content import load_source; from jobagent.apply import workday; e=(load_source(config.CV_SOURCE_PATH).get('contact') or {}).get('email',''); print('yes' if e and workday.password(e) else 'no')"
+  if ($have -ne "yes") { & $py -m jobagent.apply workday-password }
+} finally { Pop-Location }
+
 @{ data_repo = $DataRepo; code_repo = $CodeRepo } | ConvertTo-Json | Set-Content (Join-Path $root "runner.json")
 
 if ($Schedule) {

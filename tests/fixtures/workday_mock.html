@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<!-- A small stand-in for a Workday application, built from the data-automation-id names a
+     real one (BMO's) uses: job page, Apply choices, create account / sign in, then pages
+     of questions with Workday's own dropdowns, a click_filter layer over buttons, and a
+     Review page with Submit. Used by tests/test_workday.py. -->
+<html><head><meta charset="utf-8"><title>Acme careers</title>
+<style>.pop{border:1px solid #999;padding:8px} [role=listbox]{border:1px solid #ccc} .cf{position:absolute;inset:0}</style>
+</head><body><div id="app"></div>
+<script>
+const S = JSON.parse(sessionStorage.getItem("wd") || '{"view":"job","accounts":{},"answers":{},"step":0}');
+const save = () => sessionStorage.setItem("wd", JSON.stringify(S));
+const STEPS = ["Create Account/Sign In", "My Information", "My Experience", "Application Questions", "Voluntary Disclosures", "Review"];
+const PAGES = {
+  "My Information": [
+    {id:"source", label:"How Did You Hear About Us?", type:"prompt", req:true, options:["Company Careers Page","LinkedIn","Referral"]},
+    {id:"previousWorker", label:"Have you previously worked for Acme?", type:"radio", req:true, options:["Yes","No"]},
+    {id:"country", label:"Country", type:"listbox", req:true, options:["Canada","India","Singapore"]},
+    {id:"legalNameSection_firstName", label:"First Name", type:"text", req:true},
+    {id:"legalNameSection_lastName", label:"Last Name", type:"text", req:true},
+    {id:"addressSection_addressLine1", label:"Address Line 1", type:"text", req:true},
+    {id:"addressSection_city", label:"City", type:"text", req:true},
+    {id:"addressSection_postalCode", label:"Postal Code", type:"text", req:true},
+    {id:"phone-device-type", label:"Phone Device Type", type:"listbox", req:true, options:["Home","Mobile","Work"]},
+    {id:"country-phone-code", label:"Country Phone Code", type:"prompt", req:true, options:["Canada (+1)","India (+91)","Singapore (+65)"]},
+    {id:"phone-number", label:"Phone Number", type:"text", req:true},
+  ],
+  "My Experience": [
+    {id:"resume", label:"Resume/CV", type:"file", req:true},
+    {id:"jobTitle", label:"Job Title", type:"text", req:false, prefill:"Machine Learning Engineer"},
+  ],
+  "Application Questions": [
+    {id:"q1", label:"Are you legally authorized to work in Canada?", type:"listbox", req:true, options:["Yes","No"]},
+    {id:"q2", label:"Why do you want to work at Acme?", type:"textarea", req:true},
+    {id:"q3", label:"Do you have a non-compete?", type:"listbox", req:true, options:["Yes","No"], followup:{when:"Yes", id:"q3b", label:"Describe the non-compete", type:"textarea", req:true}},
+  ],
+  "Voluntary Disclosures": [
+    {id:"gender", label:"Gender", type:"listbox", req:false, options:["Male","Female","I do not wish to answer"]},
+    {id:"agreementCheckbox", label:"Terms and Conditions", own:"I have read and consent to the terms and conditions", type:"checkbox", req:true},
+  ],
+};
+const el = (h) => { const d = document.createElement("div"); d.innerHTML = h; return d.firstElementChild; };
+const app = document.getElementById("app");
+function button(aid, text){ return `<div style="position:relative;display:inline-block"><div data-automation-id="click_filter" role="button" aria-label="${text}" class="cf"></div><button data-automation-id="${aid}" aria-hidden="true" tabindex="-2">${text}</button></div>`; }
+function progress(){
+  const i = S.step;
+  return `<ol data-automation-id="progressBar">${STEPS.map((s,k)=>`<li data-automation-id="${k===i?"progressBarActiveStep":"progressBarInactiveStep"}">${k===i?`<label>current step ${i+1} of ${STEPS.length}</label>`:""}<label>${s}</label></li>`).join("")}</ol>`;
+}
+function field(q){
+  const v = S.answers[q.id] ?? q.prefill ?? "";
+  const lab = `<label for="i-${q.id}"><span>${q.label}${q.req?'<abbr aria-hidden="true">*</abbr>':""}</span></label>`;
+  let ctl = "";
+  if (q.type==="text") ctl = `<input type="text" id="i-${q.id}" data-automation-id="${q.id}" value="${v}" ${q.req?'aria-required="true"':""}>`;
+  if (q.type==="textarea") ctl = `<textarea id="i-${q.id}">${v}</textarea>`;
+  if (q.type==="file") ctl = `<input type="file" data-automation-id="file-upload-input-ref"><div data-automation-id="file-upload-item-name">${v}</div>`;
+  if (q.type==="listbox") ctl = `<button type="button" aria-haspopup="listbox" id="i-${q.id}" data-q="${q.id}">${v||"Select One"}</button>`;
+  if (q.type==="prompt") ctl = `<div data-automation-id="multiselectInputContainer"><input data-uxi-widget-type="selectinput" data-q="${q.id}">${v?`<div data-automation-id="selectedItem">${v}</div>`:""}</div>`;
+  if (q.type==="radio") ctl = `<fieldset><legend>${q.label}${q.req?" *":""}</legend>${q.options.map((o,k)=>`<input type="radio" name="${q.id}" id="r-${q.id}-${k}" value="${k}" ${v===o?"checked":""}><label for="r-${q.id}-${k}">${o}</label>`).join("")}</fieldset>`;
+  if (q.type==="checkbox") ctl = `<input type="checkbox" id="i-${q.id}" ${v==="Yes"?"checked":""}><label for="i-${q.id}">${q.own}</label>`;
+  return `<div data-automation-id="formField-${q.id}">${q.type==="radio"?"":lab}${ctl}<div class="err"></div></div>`;
+}
+function questions(name){
+  const out = [];
+  for (const q of PAGES[name]) { out.push(q); if (q.followup && S.answers[q.id]===q.followup.when) out.push(q.followup); }
+  return out;
+}
+function render(){
+  save();
+  if (S.view==="job") {
+    app.innerHTML = `<div data-automation-id="jobPostingPage"><h2 data-automation-id="jobPostingHeader">ML Engineer</h2><a data-automation-id="adventureButton" href="#" role="button">Apply</a></div>`;
+    app.querySelector("[data-automation-id=adventureButton]").onclick = e => { e.preventDefault();
+      app.appendChild(el(`<div data-automation-id="wd-popup-frame"><a data-automation-id="autofillWithResume" href="#">Autofill with Resume</a><a data-automation-id="applyManually" href="#">Apply Manually</a></div>`));
+      for (const c of ["autofillWithResume", "applyManually"])
+        app.querySelector(`[data-automation-id=${c}]`).onclick = ev => { ev.preventDefault(); S.view="create"; render(); };
+    };
+    return;
+  }
+  if (S.view==="done") { app.innerHTML = `<h2>Application Submitted</h2><p>Your application has been submitted.</p>`; return; }
+  if (S.view==="create" || S.view==="signin") {
+    const create = S.view==="create";
+    app.innerHTML = `${progress()}<form data-automation-id="signInFormo" onsubmit="return false">
+      <div data-automation-id="formField-email"><label><span>Email Address<abbr>*</abbr></span></label><input type="text" data-automation-id="email"></div>
+      <div data-automation-id="formField-password"><label><span>Password<abbr>*</abbr></span></label><input type="password" data-automation-id="password"></div>
+      ${create?`<div data-automation-id="formField-verifyPassword"><label><span>Verify New Password<abbr>*</abbr></span></label><input type="password" data-automation-id="verifyPassword"></div>
+      <div data-automation-id="formField-"><input type="checkbox" data-automation-id="createAccountCheckbox" id="cac"><label for="cac">Yes, I consent</label></div>`:""}
+      <div data-automation-id="noCaptchaWrapper">${button(create?"createAccountSubmitButton":"signInSubmitButton", create?"Create Account":"Sign In")}</div>
+      <div class="msg" data-automation-id="errorMessage" style="display:none"></div>
+      </form>${create?'<button data-automation-id="signInLink">Sign In</button>':'<button data-automation-id="createAccountLink">Create Account</button>'}
+      <input type="text" data-automation-id="beecatcher" style="opacity:0;width:1px">`;
+    const go = () => {
+      const em = app.querySelector("[data-automation-id=email]").value, pw = app.querySelector("[data-automation-id=password]").value;
+      if (app.querySelector("[data-automation-id=beecatcher]").value) { S.view="job"; render(); return; }
+      const msg = t => { const m = app.querySelector(".msg"); m.style.display=""; m.textContent=t; };
+      if (create) {
+        if (!app.querySelector("#cac").checked || app.querySelector("[data-automation-id=verifyPassword]").value!==pw) return msg("Errors found");
+        if (S.accounts[em]) return msg("An account with this email address already exists.");
+        S.accounts[em] = pw;
+      } else if (S.accounts[em] !== pw) return msg("Wrong email address or password.");
+      S.view = "page"; S.step = 1; render();
+    };
+    app.querySelector("[data-automation-id=click_filter]").onclick = go;
+    (app.querySelector("[data-automation-id=signInLink]")||{}).onclick = () => { S.view="signin"; render(); };
+    (app.querySelector("[data-automation-id=createAccountLink]")||{}).onclick = () => { S.view="create"; render(); };
+    return;
+  }
+  const name = STEPS[S.step];
+  if (name==="Review") {
+    app.innerHTML = `${progress()}<h3>Review</h3><pre>${JSON.stringify(S.answers)}</pre>${button("pageFooterNextButton","Submit")}`;
+    app.querySelector("[data-automation-id=click_filter]").onclick = () => { S.view="done"; render(); };
+    return;
+  }
+  app.innerHTML = `${progress()}<div>${questions(name).map(field).join("")}</div>${button("pageFooterNextButton","Save and Continue")}`;
+  for (const q of questions(name)) {
+    const box = app.querySelector(`[data-automation-id="formField-${q.id}"]`);
+    if (q.type==="text") box.querySelector("input").oninput = e => { S.answers[q.id] = e.target.value; save(); };
+    if (q.type==="textarea") box.querySelector("textarea").oninput = e => { S.answers[q.id] = e.target.value; save(); };
+    if (q.type==="file") box.querySelector("input").onchange = e => { S.answers[q.id] = e.target.files[0].name; render(); };
+    if (q.type==="radio") box.querySelectorAll("input").forEach((r,k) => r.onchange = () => { S.answers[q.id] = q.options[k]; save(); });
+    if (q.type==="checkbox") box.querySelector("input").onchange = e => { S.answers[q.id] = e.target.checked ? "Yes" : ""; save(); };
+    if (q.type==="listbox") box.querySelector("button").onclick = () => {
+      const ul = el(`<ul role="listbox">${["Select One",...q.options].map(o=>`<li role="option">${o}</li>`).join("")}</ul>`);
+      document.body.appendChild(ul);
+      ul.querySelectorAll("li").forEach(li => li.onclick = () => { if (li.textContent!=="Select One") S.answers[q.id] = li.textContent; ul.remove(); render(); });
+      const close = ev => { if (ev.key==="Escape") { ul.remove(); document.removeEventListener("keydown", close); } };
+      document.addEventListener("keydown", close);
+    };
+    if (q.type==="prompt") { const inp = box.querySelector("input"); inp.onkeydown = ev => {
+      if (ev.key!=="Enter") return;
+      document.querySelectorAll("[data-automation-id=promptOption]").forEach(x=>x.remove());
+      const hits = q.options.filter(o => o.toLowerCase().includes(inp.value.toLowerCase().split(" ")[0]));
+      const ul = el(`<div>${hits.map(o=>`<div data-automation-id="promptOption" role="option">${o}</div>`).join("")}</div>`);
+      document.body.appendChild(ul);
+      ul.querySelectorAll("[role=option]").forEach(o => o.onclick = () => { S.answers[q.id] = o.textContent; ul.remove(); render(); });
+    }; }
+  }
+  app.querySelector("[data-automation-id=click_filter]").onclick = () => {
+    let bad = false;
+    for (const q of questions(name)) {
+      if (q.req && !(S.answers[q.id] ?? q.prefill)) { bad = true;
+        app.querySelector(`[data-automation-id="formField-${q.id}"] .err`).outerHTML = `<div data-automation-id="errorMessage">${q.label} is required</div>`; }
+    }
+    if (!bad) { S.step += 1; render(); }
+  };
+}
+render();
+</script></body></html>
