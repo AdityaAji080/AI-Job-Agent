@@ -129,6 +129,57 @@ def same(wanted, got, kind: str) -> bool:
     return w == g
 
 
+_STATES = {"nova scotia": "ns", "new brunswick": "nb", "ontario": "on", "british columbia": "bc", "quebec": "qc",
+           "alberta": "ab", "manitoba": "mb", "saskatchewan": "sk", "kerala": "kl", "karnataka": "ka"}
+
+
+def _words(s: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9+]+", _norm(s)))
+
+
+def best_option(options: list[str], value: str, kind: str = SELECT) -> int | None:
+    """Index of the dropdown option that matches the answer, or None when none fits well enough.
+    Exact text first, then the option that starts with or contains the answer (or the
+    answer the option), then for places the option with the same city and the same
+    province or country ("Bedford, NS, Canada" for "Bedford, Nova Scotia, Canada")."""
+    want = _norm(value)
+    if not want:
+        return None
+    texts = [_norm(o) for o in options]
+    for i, t in enumerate(texts):
+        if t == want:
+            return i
+    if kind == LOCATION:
+        parts = [_norm(x) for x in str(value).split(",") if x.strip()]
+        city, rest = parts[0], parts[1:]
+        extra = set()
+        for r in rest:
+            extra |= {r, _STATES.get(r, r)}
+        scored = []
+        for i, t in enumerate(texts):
+            bits = [b.strip() for b in t.split(",")]
+            if not bits or bits[0] != city:
+                continue
+            hits = sum(1 for b in bits[1:] if b in extra)
+            if rest and not hits:
+                continue        # same city name elsewhere (Bedford, England)
+            scored.append((hits, -len(t), i))
+        return max(scored)[2] if scored else None
+    for i, t in enumerate(texts):
+        if re.match(re.escape(want) + r"\b", t) or re.match(re.escape(t) + r"\b", want):
+            return i
+    w = _words(value)
+    scored = []
+    for i, t in enumerate(texts):
+        o = _words(t)
+        if not o:
+            continue
+        share = len(w & o) / len(w | o)
+        if share >= 0.6:
+            scored.append((share, i))
+    return max(scored)[1] if scored else None
+
+
 # ---------------------------------------------------------------- the browser
 
 class Page:
@@ -210,18 +261,27 @@ class Page:
             return ""
         sel = c.locator("select")
         if sel.count():
-            if kind == MULTI:
-                sel.first.select_option(label=values)
-            else:
-                sel.first.select_option(label=values[0])
+            labels = [t.strip() for t in sel.first.locator("option").all_text_contents()]
+            picked = []
+            for v in values if kind == MULTI else values[:1]:
+                i = best_option(labels, v, kind)
+                if i is None:
+                    return f"no option {v!r} in the list"
+                picked.append(labels[i])
+            sel.first.select_option(label=picked if kind == MULTI else picked[0])
+            self._picked(f, value, picked, kind)
             return ""
         if kind in (TEXT, LONG_TEXT):
             tel = c.locator("input[type=tel]")
             if tel.count():
                 return self._phone(c, tel.first, values[0])
         combo = c.locator("input[role=combobox], input.select__input, input[aria-autocomplete=list], input.location-input")
-        if combo.count() and kind not in (TEXT, LONG_TEXT):
-            return self._combobox(combo.first, values, kind)
+        if combo.count() and kind != LONG_TEXT:
+            # a dropdown that searches as you type: always pick one of its options
+            note, picked = self._combobox(combo.first, values, kind)
+            if picked:
+                self._picked(f, value, picked, kind)
+            return note
         pressed = c.locator("button[aria-pressed], button[data-option]")
         if pressed.count() and kind in (BOOLEAN, SELECT, MULTI):
             return self._click_options(c, values)
@@ -263,7 +323,7 @@ class Page:
             code = next((k for k in sorted(self.COUNTRY_BY_CODE, key=len, reverse=True) if number.startswith(k)), "")
             if not code:
                 return "phone: can't tell the country from the number"
-            note = self._combobox(country.first, [self.COUNTRY_BY_CODE[code]], SELECT)
+            note, _ = self._combobox(country.first, [self.COUNTRY_BY_CODE[code]], SELECT)
             if note:
                 return "phone country: " + note
         tel.fill(number)
@@ -298,37 +358,77 @@ class Page:
             hit.check(force=True)
         return ""
 
-    def _combobox(self, el, values: list[str], kind: str) -> str:
+    def _picked(self, f: dict, wanted, picked: list[str], kind: str) -> None:
+        """Remember the option text chosen, so the read-back compares against what the page shows."""
+        if kind == LOCATION:
+            return          # read-back for places already allows the page's own spelling
+        got = picked if kind == MULTI else picked[0]
+        if not same(wanted, got, kind):
+            self.entered[f["key"]] = got
+
+    def _options(self, el):
+        """The options of the list this box controls. Scoped to that list, because other
+        dropdowns on the page (the phone country picker) keep their options in the page too."""
         page = self.page
+        sel = "[role=option], [class*='select__option'], .dropdown-results > div"
+        for attr in ("aria-controls", "aria-owns"):
+            ref = el.get_attribute(attr)
+            if ref:
+                box = page.locator(f"[id={_css_str(ref)}]")
+                if box.count():
+                    return box.first.locator(sel)
+        eid = el.get_attribute("id")
+        if eid:
+            box = page.locator(f"[id={_css_str('react-select-' + eid + '-listbox')}]")
+            if box.count():
+                return box.first.locator(sel)
+        # no list named: the options next to the box (Lever's location results), then any shown
+        near = el.locator("xpath=ancestor::*[position()<=4]").last.locator(sel)
+        if near.count():
+            return near
+        return page.locator(sel).locator("visible=true")
+
+    def _click(self, el) -> None:
+        try:
+            el.click(timeout=5000)
+        except Exception:
+            el.focus()      # a label or overlay sits on top of the box (seen on Greenhouse)
+
+    def _combobox(self, el, values: list[str], kind: str) -> tuple[str, list[str]]:
+        """Type into a searching dropdown and click the option that matches. Returns (note, picked)."""
+        page = self.page
+        picked: list[str] = []
         for v in values:
-            el.click()
-            if kind != MULTI:
-                el.fill("")     # in a multi-select, clearing would remove the last choice
-            typed = v.split(",")[0] if kind == LOCATION else v
-            el.type(typed, delay=40)
-            want = re.compile(r"^\s*" + re.escape(v) + r"\s*$", re.I)
-            loose = re.compile(re.escape(typed), re.I)
-            deadline = time.time() + (10 if kind == LOCATION else 5)
-            pick = None
-            while time.time() < deadline:
-                page.wait_for_timeout(300)
-                opts = page.locator("[role=option], [class*='select__option'], .dropdown-results > div")
-                exact = opts.filter(has_text=want)
-                if exact.count():
-                    pick = exact.first
+            pick_text = None
+            tries = [v.split(",")[0].strip()] if kind == LOCATION else [v]
+            if kind != LOCATION and len(v) > 25:
+                tries.append(" ".join(v.split()[:2]))      # long answers: search by the first words
+            for typed in tries:
+                self._click(el)
+                if kind != MULTI:
+                    el.fill("")     # in a multi-select, clearing would remove the last choice
+                el.type(typed, delay=40)
+                deadline = time.time() + (10 if kind == LOCATION else 5)
+                while time.time() < deadline:
+                    page.wait_for_timeout(400)
+                    opts = self._options(el)
+                    texts = [t.strip() for t in opts.all_text_contents()]
+                    i = best_option(texts, v, kind)
+                    if i is not None:
+                        opts.nth(i).click()
+                        pick_text = texts[i]
+                        break
+                if pick_text:
                     break
-                if kind == LOCATION and opts.filter(has_text=loose).count():
-                    pick = opts.filter(has_text=loose).first
-                    break
-            if pick is None:
                 page.keyboard.press("Escape")
-                if kind == LOCATION:
-                    el.fill(v)      # no suggestion came up: leave the place as typed
+            if pick_text is None:
+                if kind == LOCATION and "location-input" in (el.get_attribute("class") or ""):
+                    el.fill(v)      # Lever takes a place as typed when it has no suggestion
                     continue
-                return f"no option {v!r} in the list"
-            pick.click()
+                return f"no option matching {v!r} in the dropdown", picked
+            picked.append(pick_text)
             page.wait_for_timeout(300)
-        return ""
+        return "", picked
 
     # ------------------------------------------------------------ reading back
 

@@ -72,3 +72,17 @@ def test_dry_run_only_refuses_submit():
     from jobagent.apply.__main__ import main
     with pytest.raises(SystemExit, match="refusing"):
         main(["run", "--submit", "--dry-run-only"])
+
+
+def test_best_option_picks_dropdown_entries():
+    from jobagent.apply.forms import LOCATION
+    from jobagent.apply.runner import best_option
+
+    places = ["Bedford, England, United Kingdom", "Bedford, Nova Scotia, Canada", "Bedford, Texas, United States"]
+    assert best_option(places, "Bedford, Nova Scotia, Canada", LOCATION) == 1
+    assert best_option(["Bedford, TX, USA", "Bedford, NS, Canada"], "Bedford, Nova Scotia, Canada", LOCATION) == 1
+    assert best_option(["Bedford, England"], "Bedford, Nova Scotia, Canada", LOCATION) is None
+    assert best_option(["Canada +1", "Cameroon +237"], "Canada") == 0
+    assert best_option(["Male", "Female", "Decline to self identify"], "Decline To Self Identify") == 2
+    assert best_option(["Yes", "No"], "Yes, I am") == 0
+    assert best_option(["Male", "Female"], "Malesia") is None
