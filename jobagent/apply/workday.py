@@ -362,7 +362,9 @@ READ_JS = r"""
 
 NEXT_BUTTONS = ("[data-automation-id=pageFooterNextButton]", "[data-automation-id=bottom-navigation-next-button]",
                 "button:has-text('Save and Continue')", "button:has-text('Next')")
-ERRORS = "[data-automation-id=errorBanner], [data-automation-id=errorMessage], [data-automation-id=inputAlert]"
+# Errors stop a page; Workday's "Alert" boxes (inputAlert: "verify the capitalisation") are
+# warnings it lets you past, so they never count.
+ERRORS = "[data-automation-id=errorBanner], [data-automation-id=errorMessage]"
 VERIFY_EMAIL = re.compile(r"verify your (email|account)|verification (email|link)|check your (email|inbox)|"
                           r"activate your account|account (is )?not (yet )?(verified|activated)", re.I)
 BAD_LOGIN = re.compile(r"wrong email address or password|invalid (email|user ?name|credentials)|"
@@ -509,8 +511,22 @@ class Workday:
         return loc
 
     def options(self) -> list:
-        loc = self.page.locator("[data-automation-id=promptOption], [role=listbox] [role=option], [role=option]")
+        # not the chosen item of a search box (BMO's Country Phone Code shows its choice as a
+        # role=option chip holding a promptOption): it is always there, and isn't a list
+        loc = self.page.locator("[data-automation-id=promptOption]:not([data-automation-id=selectedItem] *), "
+                                "[role=option]:not([data-automation-id=selectedItem]):not([data-automation-id=selectedItem] *)")
         return loc.locator("visible=true")
+
+    def current(self, key: str):
+        """A field's value as the page shows it now (an earlier answer can change it:
+        Country Phone Code follows Country)."""
+        try:
+            for f in self.page.evaluate(READ_JS)["fields"]:
+                if f["key"] == key:
+                    return f["value"]
+        except Exception:  # noqa: BLE001
+            pass
+        return None
 
     def close_popups(self) -> None:
         """Close whatever list is open, so the next one's options aren't mixed with its own."""
@@ -554,7 +570,8 @@ class Workday:
             return ""
         if c == "listbox":
             btn = b.locator("button[aria-haspopup=listbox]").first
-            if f.get("value") and best_option([str(f["value"])], values[0], f["kind"]) == 0:
+            now = self.current(f["key"])
+            if now and best_option([str(now)], values[0], f["kind"]) == 0:
                 return ""       # already showing the answer
             self.close_popups()
             btn.click()
@@ -569,23 +586,22 @@ class Workday:
             self.page.wait_for_timeout(500)
             return ""
         if c == "prompt":
-            current = f.get("value")
+            current = self.current(f["key"])
             current = current if isinstance(current, list) else [current] if current else []
             if current and all(any(best_option([str(x)], v, SELECT) == 0 for x in current) for v in values):
                 return ""       # already showing the answer (Country Phone Code follows Country)
             self.close_popups()
-            box = b.locator("input").first
+            box = b.locator("input[data-uxi-widget-type=selectinput], input").first
             for v in values:
+                # the choice already there stays until a new one is picked: picking replaces it
                 try:
                     box.click(timeout=3000)
                 except Exception:  # noqa: BLE001  (the box sits under the chosen item)
                     b.locator("[data-automation-id=multiselectInputContainer]").first.click()
-                for _x in current:      # take out a wrong choice first
-                    gone = b.locator("[data-automation-id=DELETE_charm]")
-                    if gone.count():
-                        gone.first.click()
-                        self.page.wait_for_timeout(300)
-                current = []
+                    try:
+                        box.focus()
+                    except Exception:  # noqa: BLE001
+                        pass
                 self.page.keyboard.press("Control+A")
                 self.page.keyboard.press("Backspace")
                 self.page.keyboard.type(v, delay=30)
