@@ -560,26 +560,7 @@ class Page:
                     return True
             except Exception:  # noqa: BLE001
                 continue
-        # The form gone for a few seconds running (not a spinner between pages) counts too.
-        if self.form_gone():
-            self._gone_since = getattr(self, "_gone_since", None) or time.time()
-            return time.time() - self._gone_since >= 4
-        self._gone_since = None
         return False
-
-    def form_gone(self) -> bool:
-        """After Submit, the form has been replaced by something else (a thank-you page in
-        words the runner doesn't know): no submit button and almost no boxes left, and no
-        error or captcha in its place."""
-        try:
-            pg = self.page
-            if self.submit_button() is not None:
-                return False
-            boxes = pg.locator("input[type=text]:visible, input[type=email]:visible, input[type=tel]:visible,"
-                               " textarea:visible").count()
-            return boxes < 2 and not self.refused() and not self.captcha_showing()
-        except Exception:  # noqa: BLE001
-            return False
 
     def refused(self) -> bool:
         try:
