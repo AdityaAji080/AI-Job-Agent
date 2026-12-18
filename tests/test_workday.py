@@ -18,15 +18,15 @@ phone: {default: "+1 555-010-0100", Canada: "+1 555-010-0100"}
 location:
   country: {Canada: Canada, default: Singapore}
 address:
-  Canada: {line1: "3 Puncheon Way", city: Bedford, province: Nova Scotia, postal_code: B4B 2L1, country: Canada}
+  Canada: {line1: "1 Example St", city: Halifax, province: Nova Scotia, postal_code: A1A 1A1, country: Canada}
 how_heard: Company careers page
 work_authorization:
-  Canada: {authorized: true, sponsorship: false, status: Canadian citizen}
+  Canada: {authorized: true, sponsorship: false, status: Permanent resident}
 legal: {non_compete: false}
 self_identification: {gender: [I do not wish to answer, Decline]}
 """
 SOURCE = """
-name: Jane_Doe
+name: Jane Doe
 contact: {email: a@example.com, phone: "+1 555-010-0100"}
 experience:
   - {id: x, org: Other Co, title: Engineer, bullets: []}
