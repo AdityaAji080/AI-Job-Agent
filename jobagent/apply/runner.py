@@ -37,7 +37,9 @@ PORTALS = ("greenhouse", "ashby", "lever")
 
 # What the page says once an application went through.
 CONFIRMED = re.compile(r"thank(s| you) for (your )?appl|application (has been |was )?(received|submitted)|"
-                       r"we.?ve received your application|successfully submitted|application submitted", re.I)
+                       r"we.?ve received your application|successfully submitted|application submitted|"
+                       r"application (is |was )?(complete|sent)|thank(s| you) for (submitting|your submission)", re.I)
+SUCCESS_BLOCKS = "[class*='application-form-success'], [class*='success-container'], [data-testid*='success' i]"
 CAPTCHA_FRAMES = "iframe[src*='hcaptcha'], iframe[src*='recaptcha/api2/bframe'], iframe[src*='recaptcha/enterprise/bframe'], iframe[title*='challenge' i]"
 
 
@@ -529,10 +531,23 @@ class Page:
         return False
 
     def confirmed(self) -> bool:
+        """The site's own confirmation: its wording, or a success block Ashby shows in place of
+        the form. A tab the form opened counts too (some sites show the thank-you page in one);
+        other jobs' tabs left open for you don't."""
+        pages = [self.page]
         try:
-            return bool(CONFIRMED.search(self.page.inner_text("body")))
+            pages += [pg for pg in self.page.context.pages if pg is not self.page and pg.opener() == self.page]
         except Exception:  # noqa: BLE001
-            return False
+            pass
+        for pg in pages:
+            try:
+                if pg.locator(SUCCESS_BLOCKS).count():
+                    return True
+                if CONFIRMED.search(pg.inner_text("body")):
+                    return True
+            except Exception:  # noqa: BLE001
+                continue
+        return False
 
     def submit_button(self):
         page = self.page
