@@ -231,3 +231,15 @@ def test_lone_consent_checkbox():
     assert a.value == "Yes" and a.review
     assert workday.CONSENT.search(label)
     assert not workday.CONSENT.search("Are you legally eligible to work in Canada?")
+
+
+def test_new_account_that_must_be_verified(home, page):
+    """Motorola: after Create Account the form vanishes for a moment, then comes back asking
+    you to verify by email. That's a stop for you, not being signed in."""
+    p = _packet(home)
+    page.goto(URL)
+    page.evaluate("sessionStorage.setItem('wd', JSON.stringify({view: 'job', accounts: {}, answers: {}, step: 0, verify: true}))")
+    res = workday.run_job(page, p, False, "read", home / "data" / "runs" / "t")
+    assert res.status == runner.STOPPED, res.problems
+    assert any("verify your Workday account" in x for x in res.problems), res.problems
+    assert not json.loads((home / "data" / "workday_accounts.json").read_text())["acme.wd3.myworkdayjobs.com"]["verified"]
