@@ -533,6 +533,10 @@ class Workday:
         except Exception as e:  # noqa: BLE001
             return f"the job page didn't load ({type(e).__name__}: {str(e).splitlines()[0][:120]})"
         self.settle()
+        if resp is not None and (resp.status == 429 or self.BLOCKED.search(self.page.title() or "")):
+            # the site's bot check or rate limit: never worked around, so you apply by hand
+            # or the next run tries again
+            return f"blocked by the site's security check (HTTP {resp.status}): apply by hand, or let a later run try"
         if resp is not None and resp.status >= 400:
             return f"the job page answered HTTP {resp.status}" + self._why()
         if self.visible("legalNoticeAcceptButton"):
@@ -554,6 +558,7 @@ class Workday:
             return ""
         return "after Apply, neither the sign-in nor the form showed" + self._why()
 
+    BLOCKED = re.compile(r"^just a moment|security check|attention required|access denied", re.I)
     CLOSED = re.compile(r"no longer (available|accepting|exists)|position (has been )?(filled|closed)|"
                         r"job (posting )?(is )?(closed|expired|not found)|page (you are looking for )?(isn't|is not|doesn't|does not) exist", re.I)
     DOWN = re.compile(r"maintenance|temporarily unavailable|service unavailable|something went wrong|"

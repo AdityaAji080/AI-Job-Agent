@@ -253,7 +253,11 @@ def test_open_says_why(home, page):
     page.route("https://gone.wd3.myworkdayjobs.com/**",
                lambda r: r.fulfill(body="<h1>The job you are looking for is no longer available.</h1>",
                                    content_type="text/html"))
+    page.route("https://busy.wd3.myworkdayjobs.com/**",
+               lambda r: r.fulfill(status=429, body="<title>Just a moment...</title><h1>Security Check</h1>",
+                                   content_type="text/html"))
     wd = workday.Workday(page, log=lambda *a: None)
+    assert wd.open("https://busy.wd3.myworkdayjobs.com/External/job/X_R3").startswith("blocked by the site's security check")
     assert "HTTP 503" in wd.open("https://down.wd3.myworkdayjobs.com/External/job/X_R1")
     why = wd.open("https://gone.wd3.myworkdayjobs.com/External/job/X_R2")
     assert why.startswith("no Apply button") and "looks closed" in why
