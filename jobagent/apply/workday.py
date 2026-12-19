@@ -467,7 +467,7 @@ ERRORS_JS = r"""
   const els = Array.from(document.querySelectorAll('[data-automation-id*="error" i], [role=alert]'))
     .filter(e => vis(e) && !e.closest('[data-automation-id=inputAlert], [data-automation-id=alertHeading]'));
   const texts = els.map(e => (e.innerText || '').replace(/\s+/g, ' ').trim())
-    .filter(t => t && !/^alert\b/i.test(t) && !/^errors? found$/i.test(t));
+    .filter(t => t && !/^alert\b/i.test(t) && !/^errors? found$/i.test(t) && !/successfully uploaded|upload (complete|successful)/i.test(t));
   // the innermost wording of each message, once
   return Array.from(new Set(texts)).filter(t => !texts.some(o => o !== t && t.includes(o)));
 }
@@ -546,6 +546,32 @@ class Workday:
     def signed_out(self) -> bool:
         return any(self.visible(a) for a in ("createAccountSubmitButton", "signInSubmitButton"))
 
+    def in_form(self) -> bool:
+        """Past sign-in: a page of the application shows (the sign-in form can vanish for a
+        moment while Workday redraws it, which isn't being signed in)."""
+        return not self.signed_out() and (self.loading() or self.step() != "" or self.upload_page())
+
+    def after_sign_in(self, seconds: int = 25) -> str:
+        """What pressing Sign In / Create Account led to: "in", "captcha", "verify", "bad",
+        "exists", or "out" (still the sign-in form)."""
+        from .runner import CAPTCHA_FRAMES
+        deadline = time.time() + seconds
+        while True:
+            text = self.body()
+            if self.page.locator(CAPTCHA_FRAMES).count() and self.page.locator(CAPTCHA_FRAMES).first.is_visible():
+                return "captcha"
+            if VERIFY_EMAIL.search(text):
+                return "verify"
+            if BAD_LOGIN.search(text):
+                return "bad"
+            if ACCOUNT_EXISTS.search(text):
+                return "exists"
+            if self.in_form():
+                return "in"
+            if time.time() > deadline:
+                return "out"
+            self.page.wait_for_timeout(700)
+
     def step(self) -> str:
         try:
             return self.page.evaluate(READ_JS)["step"]
@@ -556,8 +582,12 @@ class Workday:
         """"ok", or why not: "captcha", "verify_email", "bad_password" or "error: ..."."""
         from .runner import CAPTCHA_FRAMES
         known = accounts().get(site, {}).get("created_at")
+        # wait for the sign-in form or the application to show
+        deadline = time.time() + 20
+        while time.time() < deadline and not self.signed_out() and not self.in_form():
+            self.page.wait_for_timeout(700)
         for attempt in range(3):
-            if not self.signed_out():
+            if self.in_form():
                 return "ok"
             if self.page.locator(CAPTCHA_FRAMES).count() and self.page.locator(CAPTCHA_FRAMES).first.is_visible():
                 return "captcha"
@@ -580,19 +610,19 @@ class Workday:
                 self.click(self.by_aid("createAccountSubmitButton").first)
             else:
                 self.click(self.by_aid("signInSubmitButton").first)
-            self.settle(3000)
-            text = self.body()
-            if creating and ACCOUNT_EXISTS.search(text):
+            self.settle(2000)
+            got = self.after_sign_in()
+            if got == "exists" and creating:
                 known = True        # made earlier, by hand: sign in instead
                 continue
-            if self.page.locator(CAPTCHA_FRAMES).count() and self.page.locator(CAPTCHA_FRAMES).first.is_visible():
+            if got == "captcha":
                 return "captcha"
-            if VERIFY_EMAIL.search(text):
+            if got == "verify":
                 note_account(site, created_at=accounts().get(site, {}).get("created_at") or now(), verified=False)
                 return "verify_email"
-            if BAD_LOGIN.search(text):
+            if got == "bad":
                 return "bad_password"
-            if not self.signed_out():
+            if got == "in":
                 if creating:
                     note_account(site, created_at=now(), verified=True)
                 elif not accounts().get(site, {}).get("verified"):
@@ -785,6 +815,13 @@ class Workday:
         except Exception:  # noqa: BLE001
             return []
 
+    @staticmethod
+    def disabled(btn) -> bool:
+        try:
+            return btn.is_disabled() or (btn.get_attribute("aria-disabled") or "") == "true"
+        except Exception:  # noqa: BLE001
+            return False
+
     def next_button(self):
         for sel in NEXT_BUTTONS:
             loc = self.page.locator(sel)
@@ -873,6 +910,12 @@ class Workday:
         btn = self.next_button()
         if btn is None:
             return ["no Next button on the page"]
+        # greyed out while Workday reads an uploaded CV: wait for it
+        deadline = time.time() + 60
+        while time.time() < deadline and self.disabled(btn):
+            self.page.wait_for_timeout(700)
+        if self.disabled(btn):
+            return ["the Continue button stayed greyed out"]
         self.click(btn)
         deadline = time.time() + 20
         while time.time() < deadline:

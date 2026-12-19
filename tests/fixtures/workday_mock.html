@@ -118,7 +118,7 @@ function render(){
   if (S.view==="done") { app.innerHTML = `<h2>Application Submitted</h2><p>Your application has been submitted.</p>`; return; }
   if (S.view==="create" || S.view==="signin") {
     const create = S.view==="create";
-    app.innerHTML = `${progress()}<form data-automation-id="signInFormo" onsubmit="return false">
+    app.innerHTML = `${progress()}<form data-automation-id="signInFormo" onsubmit="return false">${S.notice?`<p>${S.notice}</p>`:""}
       <div data-automation-id="formField-email"><label><span>Email Address<abbr>*</abbr></span></label><input type="text" data-automation-id="email"></div>
       <div data-automation-id="formField-password"><label><span>Password<abbr>*</abbr></span></label><input type="password" data-automation-id="password"></div>
       ${create?`<div data-automation-id="formField-verifyPassword"><label><span>Verify New Password<abbr>*</abbr></span></label><input type="password" data-automation-id="verifyPassword"></div>
@@ -135,7 +135,13 @@ function render(){
         if (!app.querySelector("#cac").checked || app.querySelector("[data-automation-id=verifyPassword]").value!==pw) return msg("Errors found");
         if (S.accounts[em]) return msg("An account with this email address already exists.");
         S.accounts[em] = pw;
-      } else if (S.accounts[em] !== pw) return msg("Wrong email address or password.");
+        if (S.verify) {
+          // like Motorola: the form goes for a moment, then comes back asking you to verify
+          app.innerHTML = ""; save();
+          setTimeout(() => { S.view = "signin"; S.notice = "An email has been sent to you. Please verify your account."; render(); }, 1500);
+          return;
+        }
+      } else if (S.verify) return msg("Please verify your account before signing in."); else if (S.accounts[em] !== pw) return msg("Wrong email address or password.");
       S.view = "page"; S.step = S.autofill ? 1 : 2; S.loading = true; render();
     };
     app.querySelector("[data-automation-id=click_filter]").onclick = go;
@@ -152,8 +158,14 @@ function render(){
   }
   if (name==="Autofill with Resume") {
     app.innerHTML = `${progress()}<div data-automation-id="applyFlowAutoFillPage"><div data-automation-id="resumeUpload"><input type="file" data-automation-id="file-upload-input-ref"><div data-automation-id="file-upload-item-name">${S.resume||""}</div></div></div>${button("pageFooterNextButton","Continue")}`;
-    app.querySelector("input[type=file]").onchange = e => { S.resume = e.target.files[0].name; S.prefill = {jobTitle:"Machine Learning Engineer", companyName:"Other Co Ltd", location:"Somewhere", roleDescription:"Built things. PROJECTS", schoolName:"Data Science, Example University"}; render(); };
-    app.querySelector("[data-automation-id=click_filter]").onclick = () => { if (S.resume) { S.step += 1; S.loading = true; render(); } };
+    // like Manulife: the upload shows "Successfully Uploaded!" in an alert, and Continue
+    // stays greyed out while Workday reads the CV
+    if (S.resume) app.querySelector("[data-automation-id=resumeUpload]").appendChild(el(`<div role="alert" data-automation-id="file-upload-successful">${S.resume}: Successfully Uploaded!</div>`));
+    const cont = app.querySelector("[data-automation-id=pageFooterNextButton]");
+    if (S.parsing) { cont.disabled = true; cont.setAttribute("aria-disabled", "true"); }
+    app.querySelector("input[type=file]").onchange = e => { S.resume = e.target.files[0].name; S.prefill = {jobTitle:"Machine Learning Engineer", companyName:"Other Co Ltd", location:"Somewhere", roleDescription:"Built things. PROJECTS", schoolName:"Data Science, Example University"};
+      S.parsing = true; render(); setTimeout(() => { S.parsing = false; render(); }, 2500); };
+    app.querySelector("[data-automation-id=click_filter]").onclick = () => { if (S.resume && !S.parsing) { S.step += 1; S.loading = true; render(); } };
     return;
   }
   if (name==="Review") {
