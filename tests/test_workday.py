@@ -46,8 +46,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CV_SOURCE_PATH", tmp_path / "profile" / "cv_source.yaml")
     (tmp_path / "data" / "packets").mkdir(parents=True)
     (tmp_path / "profile").mkdir()
-    (tmp_path / "profile" / "answers.yaml").write_text(BANK)
-    (tmp_path / "profile" / "cv_source.yaml").write_text(SOURCE)
+    (tmp_path / "profile" / "answers.yaml").write_text(BANK, encoding="utf-8")
+    (tmp_path / "profile" / "cv_source.yaml").write_text(SOURCE, encoding="utf-8")
     (tmp_path / "data" / "applications").mkdir()
     (tmp_path / "data" / "applications" / "Jane_CV.pdf").write_bytes(b"%PDF-1.4\n")
     monkeypatch.setenv(workday.PASSWORD_ENV, "Secret-pw1")
@@ -243,3 +243,22 @@ def test_new_account_that_must_be_verified(home, page):
     assert res.status == runner.STOPPED, res.problems
     assert any("verify your Workday account" in x for x in res.problems), res.problems
     assert not json.loads((home / "data" / "workday_accounts.json").read_text())["acme.wd3.myworkdayjobs.com"]["verified"]
+
+
+def test_open_says_why(home, page):
+    """When the application won't open, the report says what the page showed."""
+    page.route("https://down.wd3.myworkdayjobs.com/**",
+               lambda r: r.fulfill(status=503, body="<h1>Service Unavailable</h1><p>Please try again later.</p>",
+                                   content_type="text/html"))
+    page.route("https://gone.wd3.myworkdayjobs.com/**",
+               lambda r: r.fulfill(body="<h1>The job you are looking for is no longer available.</h1>",
+                                   content_type="text/html"))
+    page.route("https://busy.wd3.myworkdayjobs.com/**",
+               lambda r: r.fulfill(status=429, body="<title>Just a moment...</title><h1>Security Check</h1>",
+                                   content_type="text/html"))
+    wd = workday.Workday(page, log=lambda *a: None)
+    assert wd.open("https://busy.wd3.myworkdayjobs.com/External/job/X_R3").startswith("blocked by the site's security check")
+    assert "HTTP 503" in wd.open("https://down.wd3.myworkdayjobs.com/External/job/X_R1")
+    why = wd.open("https://gone.wd3.myworkdayjobs.com/External/job/X_R2")
+    assert why.startswith("no Apply button") and "looks closed" in why
+    assert wd.open(URL) == ""
