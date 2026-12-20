@@ -523,17 +523,30 @@ class Workday:
 
     # ------------------------------------------------------------ getting to the form
 
-    def open(self, url: str) -> bool:
+    def open(self, url: str) -> str:
         """The job page, then Apply, then "Autofill with Resume" (Workday reads your CV into
-        the experience page), else "Apply Manually". True once the sign-in or first page shows."""
+        the experience page), else "Apply Manually". "" once the sign-in or first page shows,
+        else what was showing instead."""
         page = self.page
-        page.goto(job_url(url), wait_until="domcontentloaded", timeout=45000)
+        try:
+            resp = page.goto(job_url(url), wait_until="domcontentloaded", timeout=45000)
+        except Exception as e:  # noqa: BLE001
+            return f"the job page didn't load ({type(e).__name__}: {str(e).splitlines()[0][:120]})"
         self.settle()
+        if resp is not None and (resp.status == 429 or self.BLOCKED.search(self.page.title() or "")):
+            # the site's bot check or rate limit: never worked around, so you apply by hand
+            # or the next run tries again
+            return f"blocked by the site's security check (HTTP {resp.status}): apply by hand, or let a later run try"
+        if resp is not None and resp.status >= 400:
+            return f"the job page answered HTTP {resp.status}" + self._why()
         if self.visible("legalNoticeAcceptButton"):
             self.click(self.by_aid("legalNoticeAcceptButton"))
         apply = self.by_aid("adventureButton")
         if not apply.count():
-            return False
+            # Workday draws the posting after the page loads: give it a moment more
+            self.page.wait_for_timeout(5000)
+        if not apply.count():
+            return "no Apply button on the job page" + self._why()
         self.click(apply.first)
         self.page.wait_for_timeout(2500)
         for choice in ("autofillWithResume", "applyManually", "useMyLastApplication"):
@@ -541,7 +554,28 @@ class Workday:
                 self.click(self.by_aid(choice).first)
                 break
         self.settle(2500)
-        return self.signed_out() or self.step() != ""
+        if self.signed_out() or self.step() != "":
+            return ""
+        return "after Apply, neither the sign-in nor the form showed" + self._why()
+
+    BLOCKED = re.compile(r"^just a moment|security check|attention required|access denied", re.I)
+    CLOSED = re.compile(r"no longer (available|accepting|exists)|position (has been )?(filled|closed)|"
+                        r"job (posting )?(is )?(closed|expired|not found)|page (you are looking for )?(isn't|is not|doesn't|does not) exist", re.I)
+    DOWN = re.compile(r"maintenance|temporarily unavailable|service unavailable|something went wrong|"
+                      r"try again later|bad gateway|gateway time-?out|we'?re sorry", re.I)
+
+    def _why(self) -> str:
+        """A short note on what the page says: closed posting, outage, or its heading."""
+        text = " ".join(self.body().split())
+        if self.CLOSED.search(text):
+            return " - the posting looks closed: " + self.CLOSED.search(text).group(0)
+        if self.DOWN.search(text):
+            return " - the site looks down: " + self.DOWN.search(text).group(0)
+        try:
+            title = self.page.title().strip()
+        except Exception:  # noqa: BLE001
+            title = ""
+        return f" - page title: {title[:80]!r}" if title else " - the page was blank"
 
     def signed_out(self) -> bool:
         return any(self.visible(a) for a in ("createAccountSubmitButton", "signInSubmitButton"))
@@ -1000,6 +1034,16 @@ def _rule_answers(fields: list[dict], p: dict) -> dict[str, object]:
     return out
 
 
+def _screenshot(page, shots: Path, pid: str, res) -> None:
+    shot = shots / f"{pid}.png"
+    try:
+        shots.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(shot), full_page=True)
+        res.screenshot = str(shot.relative_to(config.DATA_DIR)).replace("\\", "/")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def run_job(page, p: dict, submit: bool, mode: str, shots: Path, log=print, keep_html: bool = False):
     """Read (mode "read") or fill and maybe submit (mode "apply") one Workday application.
     Returns the runner's RunResult."""
@@ -1019,8 +1063,10 @@ def run_job(page, p: dict, submit: bool, mode: str, shots: Path, log=print, keep
         res.problems.append("no Workday password saved on this PC: run `python -m jobagent.apply workday-password` once")
         res.status = STOPPED
         return res
-    if not wd.open(res.url):
-        res.problems.append("the Workday application didn't open (closed posting?)")
+    why = wd.open(res.url)
+    if why:
+        res.problems.append(f"the Workday application didn't open: {why}")
+        _screenshot(page, shots, p["id"], res)
         return res
     site = host(res.url)
     how = wd.sign_in(email, pw, site)
@@ -1155,12 +1201,7 @@ def run_job(page, p: dict, submit: bool, mode: str, shots: Path, log=print, keep
             break
     if not complete and not res.problems:
         res.problems.append("didn't reach the Review page")
-    shot = shots / f"{p['id']}.png"
-    try:
-        page.screenshot(path=str(shot), full_page=True)
-        res.screenshot = str(shot.relative_to(config.DATA_DIR)).replace("\\", "/")
-    except Exception:  # noqa: BLE001
-        pass
+    _screenshot(page, shots, p["id"], res)
     if seen:
         for f in seen:
             f.pop("_value", None)
