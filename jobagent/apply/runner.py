@@ -33,6 +33,7 @@ from .forms import BOOLEAN, FILE, LOCATION, LONG_TEXT, MULTI, SELECT, TEXT  # no
 from .packet import APPROVED, packets_dir
 
 SUBMITTED, FILLED, STOPPED, FAILED = "submitted", "filled", "stopped", "failed"
+CHOSE_BY_HAND = "you chose to apply by hand"   # set by the tracker page (tracker.apply_approvals)
 READ = "read"       # a Workday form's questions were read (nothing filled for sending)
 # Lever forms turn every automatic submit down ("There was an error verifying your
 # application"), so Lever jobs are applied to by hand, in your own browser.
@@ -147,9 +148,15 @@ def read_queue(only: list[str] | None = None) -> list[dict]:
         if p.get("status") != "by_hand" or p.get("fields") or not workday.is_workday(p.get("url", "")):
             continue
         problems = p.get("problems") or []
-        older = p.get("portal") != workday.PORTAL and any(str(x).startswith("portal not covered") for x in problems)
-        if workday.NOT_READ not in problems and not older:
+        if CHOSE_BY_HAND in problems:
             continue
+        older = p.get("portal") != workday.PORTAL and any(str(x).startswith("portal not covered") for x in problems)
+        # A read that stopped before any question was saved left READ_NOTE without a form: read it again.
+        unfinished = workday.READ_NOTE in problems and workday.load_form(p.get("id", ""), p.get("url", "")) is None
+        if workday.NOT_READ not in problems and not older and not unfinished:
+            continue
+        if unfinished:
+            p["problems"] = [workday.NOT_READ]
         if older:       # made before Workday was covered: read it without waiting for the packet update
             p["portal"], p["apply_url"] = workday.PORTAL, workday.job_url(p["url"])
             p["problems"] = [workday.NOT_READ]
@@ -960,9 +967,11 @@ def record(p: dict, res: RunResult) -> None:
                          "Submit was pressed but no confirmation was seen: check your email before applying again"]
     from . import workday
     if res.status == READ:
-        p["problems"] = [x for x in p.get("problems") or [] if x != workday.NOT_READ] + \
-            ([workday.READ_NOTE] if workday.READ_NOTE not in (p.get("problems") or []) else [])
-        p["problems"] += [x for x in res.problems if x not in p["problems"]]
+        # Only a read that saved questions moves the packet on; one that stopped first (stuck on
+        # a page, say) keeps NOT_READ, so the next Apply now reads it again.
+        done = workday.load_form(res.id, p.get("url", "")) is not None
+        note = workday.READ_NOTE if done else workday.NOT_READ
+        p["problems"] = [note] + [x for x in res.problems if x != note]
     if workday.NEW_QUESTIONS in res.problems and p.get("status") != SUBMITTED and not res.pressed_submit:
         p["status"] = "by_hand"         # rebuilt with the new questions at the next packet update
         p["problems"] = [workday.NEW_QUESTIONS]

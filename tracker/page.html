@@ -163,12 +163,16 @@ const dir = p => p && p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "";
 function state(j){ if(j.archived) return { eff: "yes", pending: false }; const m = marks[j.id]; const want = m ? (m.applied||"") : j.applied; return { eff: want==="yes"?"yes":want==="no"?"no":"", pending: !!m && (m.applied||"") !== j.applied }; }
 
 const AUTO = ["greenhouse","ashby","workday"];   // the sites the applier submits to (Lever refuses automatic submits)
+// A Workday job whose questions the runner hasn't read yet: the next Apply now reads it (never submits).
+const toRead = p => p && p.status === "by_hand" && p.portal === "workday" && !p.fields.length
+  && !p.problems.includes("you chose to apply by hand");
 function readyCount(){
   const auto = p => p && AUTO.includes(p.portal);
   const ready = Object.values(packets).filter(p => p.status === "approved" && auto(p)).length
     + Object.values(approvals).filter(a => a && a.decision === "approve" && auto(packets[a.id]) && packets[a.id].status !== "approved").length;
-  const hand = Object.values(packets).filter(p => p.status === "by_hand" || (p.status === "approved" && !auto(p))).length;
-  $("runCount").innerHTML = `<b>${ready}</b> ready to send` + (hand ? ` · ${hand} to apply by hand` : "");
+  const read = Object.values(packets).filter(toRead).length;
+  const hand = Object.values(packets).filter(p => (p.status === "by_hand" && !toRead(p)) || (p.status === "approved" && !auto(p))).length;
+  $("runCount").innerHTML = `<b>${ready}</b> ready to send` + (read ? ` · ${read} Workday to read` : "") + (hand ? ` · ${hand} to apply by hand` : "");
 }
 function render(){
   readyCount();
@@ -221,6 +225,7 @@ function packetTag(p){
   if(p.status==="review") return `<span class="tag rv">answers ready to review</span>`;
   if(p.status==="needs_you") return `<span class="tag ny">needs you: ${p.open.length}</span>`;
   if(p.status==="approved") return `<span class="tag ok">approved</span>`;
+  if(toRead(p)) return `<span class="tag p">Workday: read at next Apply now</span>`;
   if(p.status==="by_hand") return `<span class="tag d">apply by hand</span>`;
   return "";
 }
@@ -246,6 +251,8 @@ function fieldRow(p, f, i){
   return `<div class="fq ${open?"open":chk?"chk":""}"><label for="${id}">${esc(f.label)}${f.required?" <em>*</em>":""}</label>${f.help?`<div class="src">${esc(f.help.slice(0,240))}</div>`:""}${input}<div class="src">${src}</div></div>`;
 }
 function packetPanel(p){
+  if(toRead(p))
+    return `<div class="pk"><p class="intro">The next Apply now signs in to Workday and reads this job's questions (it doesn't apply). They then come here for you to approve.${(p.problems||[]).length>1?" Last try: "+esc(p.problems.slice(1).join("; "))+".":""}</p></div>`;
   if(p.status==="by_hand" && !p.fields.length)
     return `<div class="pk"><p class="intro">${esc((p.problems||[]).join("; ")||"This portal isn't covered yet.")} Apply from the posting with your CV.</p></div>`;
   const where = p.portal ? `${p.portal[0].toUpperCase()+p.portal.slice(1)} form` : "Form";

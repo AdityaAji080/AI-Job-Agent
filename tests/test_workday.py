@@ -120,6 +120,53 @@ def test_old_by_hand_workday_packet_is_rebuilt_and_read(home):
     assert got[0]["problems"] == [workday.NOT_READ]
 
 
+
+def _unread(home):
+    job = {"url": URL, "company": "Acme", "role": "ML", "market": "Canada", "cv": "applications/Jane_CV.pdf"}
+    p = packet.build(job, None, {}, [workday.NOT_READ])
+    p["portal"], p["apply_url"] = workday.PORTAL, workday.job_url(URL)
+    packet.save(p)
+    return p
+
+
+def _read_result(p, problems):
+    return runner.RunResult(id=p["id"], company="Acme", role="ML", status=runner.READ,
+                            at="2026-12-18T18:30:00+00:00", submit=False, url=URL, problems=problems)
+
+
+def test_read_that_saved_nothing_is_read_again(home):
+    p = _unread(home)
+    stuck = "Workday wouldn't move on from 'Autofill with Resume'"
+    runner.record(p, _read_result(p, [stuck]))
+    again = runner.read_queue()
+    assert [q["id"] for q in again] == [p["id"]]
+    assert again[0]["problems"][0] == workday.NOT_READ and stuck in again[0]["problems"]
+
+
+def test_read_that_saved_questions_waits_for_rebuild(home):
+    p = _unread(home)
+    workday.save_read(p["id"], URL, [{"key": "My Information|City", "label": "City", "kind": TEXT,
+                                      "required": True, "step": "My Information"}], ["My Information"], True)
+    runner.record(p, _read_result(p, []))
+    saved = json.loads((packet.packets_dir() / f"{p['id']}.json").read_text(encoding="utf-8"))
+    assert saved["problems"] == [workday.READ_NOTE]
+    assert runner.read_queue() == []
+
+
+def test_stuck_read_from_before_the_fix_is_read_again(home):
+    p = _unread(home)
+    p["problems"] = [workday.READ_NOTE, "couldn't tell which Workday page this is"]
+    packet.save(p)
+    got = runner.read_queue()
+    assert [q["id"] for q in got] == [p["id"]] and got[0]["problems"] == [workday.NOT_READ]
+
+
+def test_workday_job_you_chose_to_apply_by_hand_is_not_read(home):
+    p = _unread(home)
+    p["problems"] = [workday.NOT_READ, runner.CHOSE_BY_HAND]
+    packet.save(p)
+    assert runner.read_queue() == []
+
 # ---------------------------------------------------------------- in a browser
 
 def _browser():
