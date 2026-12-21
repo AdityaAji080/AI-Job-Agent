@@ -167,6 +167,48 @@ def test_workday_job_you_chose_to_apply_by_hand_is_not_read(home):
     packet.save(p)
     assert runner.read_queue() == []
 
+
+def _wd(label, options=(), step="My Information", kind="select"):
+    from jobagent.apply.forms import Field
+    return Field(key=f"{step}|x", label=label, kind=kind, required=True, options=list(options), description=step)
+
+
+WD_CTX = {"bank": {"how_heard": "Company careers page", "phone": {"Canada": "+1 555-010-0100"},
+                   "location": {"country": {"Canada": "Canada", "default": "Singapore"}}},
+          "market": "Canada", "source": {}, "cv": "applications/Jane_CV.pdf"}
+
+
+def test_country_region_labels():
+    assert workday.workday_answer(_wd("Country / Region"), WD_CTX).value == "Canada"
+    assert workday.workday_answer(_wd("Country/Region"), WD_CTX).value == "Canada"
+    assert workday.workday_answer(_wd("Country / Region Phone Code", kind=TEXT), WD_CTX).value == "Canada"
+    assert workday.page_value("Phone Number", "+1 555-010-0100", ["Country / Region Phone Code"]) == "5550100100"
+
+
+def test_how_heard_never_picks_a_job_fair():
+    pick = lambda opts: workday.workday_answer(_wd("How Did You Hear About Us?", opts), WD_CTX)  # noqa: E731
+    assert pick(["CareerExpo-job fair", "Job Board: Indeed", "Company Website"]).value == "Company Website"
+    assert pick(["CareerExpo-job fair", "Career Site: Acme Careers"]).value == "Career Site: Acme Careers"
+    assert pick(["CareerExpo-job fair", "Job Board: Indeed"]) is None
+    search = pick([])                                   # a search box whose list wasn't read
+    assert search.value == "Career" and search.review
+
+
+def test_cv_upload_on_my_experience():
+    a = workday.workday_answer(_wd("Upload a file (5MB max)", step="My Experience", kind="file"), WD_CTX)
+    assert a.value == "applications/Jane_CV.pdf"
+
+
+def test_jobs_no_longer_in_the_list_are_neither_read_nor_sent(home, monkeypatch):
+    monkeypatch.setattr(config, "JOBS_CSV", home / "data" / "jobs.csv")
+    p = _unread(home)
+    config.JOBS_CSV.write_text("url,applied\n" + URL + ",\n", encoding="utf-8")
+    assert [q["id"] for q in runner.read_queue()] == [p["id"]]
+    config.JOBS_CSV.write_text("url,applied\n" + URL + ",no\n", encoding="utf-8")    # skipped
+    assert runner.read_queue() == []
+    config.JOBS_CSV.write_text("url,applied\n", encoding="utf-8")                     # archived
+    assert runner.read_queue() == []
+
 # ---------------------------------------------------------------- in a browser
 
 def _browser():
