@@ -262,3 +262,43 @@ def test_open_says_why(home, page):
     why = wd.open("https://gone.wd3.myworkdayjobs.com/External/job/X_R2")
     assert why.startswith("no Apply button") and "looks closed" in why
     assert wd.open(URL) == ""
+
+
+def test_sign_in_chooser_takes_email(home, page):
+    """Thomson Reuters: the sign-in page offers Apple, Google or email first."""
+    p = _packet(home)
+    page.goto(URL)
+    page.evaluate("sessionStorage.setItem('wd', JSON.stringify({view: 'job', accounts: {}, answers: {}, step: 0, chooser: true}))")
+    res = workday.run_job(page, p, False, "read", home / "data" / "runs" / "t")
+    assert res.status == "read"
+    assert any("Application Questions" in x for x in res.problems), res.problems
+
+
+def test_dates_and_kept_files_read_back():
+    assert workday._same_wd("04/2022", "4/2022", "text", {"control": "date"})
+    assert not workday._same_wd("04/2022", "5/2022", "text", {"control": "date"})
+
+
+def test_verify_link_from_gmail_is_opened_then_sign_in(home, page):
+    """The sync task saves the activation link from Gmail; the next run opens it, then signs in."""
+    from jobagent import tracker
+    p = _packet(home)
+    page.goto(URL)
+    page.evaluate("sessionStorage.setItem('wd', JSON.stringify({view: 'job', accounts: {}, answers: {}, step: 0, verify: true}))")
+    res = workday.run_job(page, p, False, "read", home / "data" / "runs" / "t")
+    assert any("verify your Workday account" in x for x in res.problems), res.problems
+
+    site = "acme.wd3.myworkdayjobs.com"
+    link = f"https://{site}/External/activate/abc123"
+    got = tracker.add_verify_links([{"url": link, "date": "2026-12-21T06:00:00Z"},
+                                    {"url": "https://evil.example.com/activate/x"},
+                                    {"url": "https://other.wd1.myworkdayjobs.com/Ext/activate/y"}])
+    assert got == {"added": [site], "ignored": 2}
+    assert workday.pending_verify_link(site) == link
+
+    page.evaluate("sessionStorage.setItem('wd', JSON.stringify({...JSON.parse(sessionStorage.getItem('wd')), view: 'job', step: 0}))")
+    res = workday.run_job(page, p, False, "read", home / "data" / "runs" / "t")
+    assert res.status == "read"
+    assert any("Application Questions" in x for x in res.problems), res.problems
+    assert workday.pending_verify_link(site) == ""
+    assert json.loads((home / "data" / "workday_accounts.json").read_text())[site]["verified"]

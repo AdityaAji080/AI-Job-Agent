@@ -55,6 +55,7 @@ try { & $py @cli 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log -App
 git -C $data add data/runs data/packets data/jobs.csv
 if (Test-Path (Join-Path $data "data\forms")) { git -C $data add data/forms }
 if (Test-Path (Join-Path $data "data\workday_accounts.json")) { git -C $data add data/workday_accounts.json }
+if (Test-Path (Join-Path $data "data\workday_verify.json")) { git -C $data add data/workday_verify.json }
 if (Test-Path (Join-Path $data "data\learned_answers.json")) { git -C $data add data/learned_answers.json }
 git -C $data diff --cached --quiet
 if ($LASTEXITCODE -ne 0) {
