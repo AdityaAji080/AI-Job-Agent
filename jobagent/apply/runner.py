@@ -101,6 +101,8 @@ def queue(only: list[str] | None = None) -> list[dict]:
             continue
         if p.get("status") != APPROVED or p.get("portal") not in PORTALS or not p.get("apply_url"):
             continue
+        if p.get("portal") == "workday" and not config.experimental("workday"):
+            continue    # experimental, switched off (STABILITY.md)
         out.append(p)
     return sorted(out, key=lambda p: p.get("approved_at") or "")
 
@@ -129,8 +131,11 @@ def effort(p: dict) -> tuple:
 
 def read_queue(only: list[str] | None = None) -> list[dict]:
     """Workday packets whose questions the runner hasn't read yet (see workday.py): reading
-    signs in and walks the pages, and never submits."""
+    signs in and walks the pages, and never submits. Only with the experimental workday
+    feature switched on (STABILITY.md)."""
     from . import workday
+    if not config.experimental("workday"):
+        return []
     out = []
     for path in sorted(packets_dir().glob("*.json")):
         try:
