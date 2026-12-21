@@ -448,6 +448,23 @@ page as an app from the Claude desktop app on that PC: its *Apply now* button ru
 instead, if you'd rather it ran by itself. Actions → *Dry-run the application runner* checks forms from GitHub without
 sending anything (results go to the data repo only).
 
+## Outreach drafts (optional)
+
+Set the Actions variable `MAX_OUTREACH` (for example 4) and each daily run ends by drafting
+outreach for that many of the newest jobs with a CV: `python -m jobagent.outreach prepare`
+asks Sonnet, with web search, for up to two real people at the company (the team's hiring
+manager or lead, an engineer on the team, the role's recruiter, or an alumnus of your
+university) and a note from you to each, under 100 words, plus a version under 280
+characters for a LinkedIn connection request. Each person needs a public page that shows
+them; an email address is kept only when it is printed on a public page, never guessed.
+Notes that add a number not in your CV source or the posting are dropped. The results go
+to `data/outreach/<job id>.json` and the log shows counts only.
+
+Nothing is sent. The tracker sync (step 7c of `tracker/SYNC_TASK.md`) saves each note as a
+Gmail draft: to the published address with your CV attached, or, for LinkedIn, with no
+recipient, the profile link at the top and both versions of the note. Read, edit and send
+them yourself. Cost is roughly $0.05–0.10 per job.
+
 ## What gets replies
 
 `python -m jobagent.outcomes` (or Actions → *Weekly outcome report*, Mondays 08:00 IST)
