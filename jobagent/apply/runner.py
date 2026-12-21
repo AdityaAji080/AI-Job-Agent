@@ -105,6 +105,28 @@ def queue(only: list[str] | None = None) -> list[dict]:
     return sorted(out, key=lambda p: p.get("approved_at") or "")
 
 
+PORTAL_EFFORT = {"ashby": 0, "greenhouse": 0, "lever": 1, "workday": 3}
+_STALLS = re.compile(r"captcha|verify|security check|429|didn't open|wouldn't move on|stayed greyed|"
+                     r"didn't take|didn't read back|over to you|finished by you", re.I)
+
+
+def effort(p: dict) -> tuple:
+    """How likely a job is to stall: the quick ones run first, so a slow form or a stop
+    waiting on you (up to --wait minutes) never holds the rest back.
+
+    Portal (Ashby and Greenhouse are one page; Workday is several, behind a sign-in), then
+    a stop on the last run (captcha, an email to verify, the site's security check, a field
+    that didn't take), then how many questions the form has."""
+    from . import workday
+    last = p.get("run") or {}
+    stalled = last.get("status") in (STOPPED, FAILED) or any(_STALLS.search(str(x)) for x in last.get("problems") or [])
+    site = workday.host(p.get("apply_url") or p.get("url", "")) if p.get("portal") == workday.PORTAL else ""
+    unverified = bool(site) and workday.accounts().get(site, {}).get("verified") is False \
+        and not workday.pending_verify_link(site)
+    return (PORTAL_EFFORT.get(p.get("portal", ""), 2), int(stalled) + 2 * int(unverified),
+            len(p.get("fields") or []), p.get("approved_at") or "")
+
+
 def read_queue(only: list[str] | None = None) -> list[dict]:
     """Workday packets whose questions the runner hasn't read yet (see workday.py): reading
     signs in and walks the pages, and never submits."""
@@ -969,8 +991,8 @@ def run(submit: bool = False, max_jobs: int = 10, only: list[str] | None = None,
         wait_for_you: int = 0, profile_dir: Path | None = None, keep_html: bool = False, log=print) -> dict:
     """Fill (and with submit=True, send) approved packets. Returns counts by result."""
     from playwright.sync_api import sync_playwright
-    jobs = queue(only)[:max_jobs]
-    reads = read_queue(only)[:max(0, max_jobs - len(jobs))]
+    jobs = sorted(queue(only), key=effort)[:max_jobs]
+    reads = sorted(read_queue(only), key=effort)[:max(0, max_jobs - len(jobs))]
     counts = {SUBMITTED: 0, FILLED: 0, STOPPED: 0, FAILED: 0, READ: 0}
     jobs = [*jobs, *reads]
     reading = {p["id"] for p in reads}
