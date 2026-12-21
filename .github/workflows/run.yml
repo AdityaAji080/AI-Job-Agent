@@ -145,6 +145,16 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: python -m jobagent.apply prepare --max "${{ vars.MAX_PACKETS || '20' }}"
 
+      # Outreach drafts (optional, off unless MAX_OUTREACH is set): for the newest jobs with
+      # a CV, find a few people at the company and draft a note to each. The tracker sync
+      # saves them as Gmail drafts; nothing is sent. The log shows counts only.
+      - name: Draft outreach notes
+        if: always() && vars.MAX_OUTREACH != '' && vars.MAX_OUTREACH != '0'
+        continue-on-error: true
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: python -m jobagent.outreach prepare --max "${{ vars.MAX_OUTREACH }}"
+
       - name: Save to the data repository
         if: always()
         working-directory: private

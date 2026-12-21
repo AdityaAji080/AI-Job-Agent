@@ -162,6 +162,7 @@ jobagent/
                   is experimental)
   tracker.py      the tracker page's sync: marks, approvals and replies
   outcomes.py     which applications get replies, by market, seniority and more
+  outreach.py     people to contact for each new job, with a drafted note (never sent)
   privacy.py      checks the repo for your own details
   config.py       settings, countries and experimental switches
 .github/workflows/
