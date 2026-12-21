@@ -149,3 +149,19 @@ def test_number_answer():
     assert number_answer("Immediately") == "0"
     assert number_answer("Available ASAP") == "0"
     assert number_answer("Depends on the role") is None
+
+
+def test_easy_jobs_run_first(tmp_path, monkeypatch):
+    """One-page forms first; Workday and anything that stalled last time after them."""
+    from jobagent import config
+    from jobagent.apply import runner
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    gh = {"id": "a", "portal": "greenhouse", "fields": [1, 2, 3], "approved_at": "2026-12-21T03:00"}
+    ashby_stuck = {"id": "b", "portal": "ashby", "fields": [1], "approved_at": "2026-12-20",
+                   "run": {"status": "stopped", "problems": ["captcha"]}}
+    wd = {"id": "c", "portal": "workday", "apply_url": "https://x.wd3.myworkdayjobs.com/E/job/1", "fields": [1],
+          "approved_at": "2026-12-19"}
+    lever = {"id": "d", "portal": "lever", "fields": [], "approved_at": "2026-12-18"}
+    short = {"id": "e", "portal": "ashby", "fields": [1], "approved_at": "2026-12-21T05:00"}
+    order = [p["id"] for p in sorted([wd, ashby_stuck, gh, lever, short], key=runner.effort)]
+    assert order == ["e", "a", "b", "d", "c"]
