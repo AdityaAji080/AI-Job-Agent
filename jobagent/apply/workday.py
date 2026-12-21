@@ -154,7 +154,10 @@ def pending_verify_link(site: str) -> str:
         entry = json.loads(verify_links_path().read_text(encoding="utf-8")).get(site) or {}
     except (OSError, ValueError):
         return ""
-    return "" if entry.get("used") or accounts().get(site, {}).get("verified") else entry.get("url", "")
+    from ..tracker import fresh_link
+    if entry.get("used") or accounts().get(site, {}).get("verified") or not fresh_link(entry.get("date", "")):
+        return ""
+    return entry.get("url", "")
 
 
 def mark_verify_link_used(site: str) -> None:

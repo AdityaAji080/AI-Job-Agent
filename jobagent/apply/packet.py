@@ -223,6 +223,20 @@ async def _read_forms(jobs: list[dict]) -> dict[str, Form | str]:
     return out
 
 
+def _keep_previous(packet: dict) -> None:
+    """A packet rebuilt while you may be reviewing it on the page keeps the version you
+    saw (its hash and answers), so an approval made on that version still applies
+    (tracker.apply_approvals) instead of being dropped."""
+    path = packets_dir() / f"{packet['id']}.json"
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if old.get("status") in (REVIEW, NEEDS_YOU) and old.get("fields"):
+        packet["previous_hash"] = tracker._packet_hash(old)
+        packet["previous_fields"] = old["fields"]
+
+
 def save(packet: dict) -> Path:
     path = packets_dir() / f"{packet['id']}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -266,6 +280,7 @@ def prepare(client=None, max_jobs: int = 20, log=print) -> dict:
             # Network trouble or a closed posting: try again on the next run.
             log(f"  {job.get('company')}: form not read ({(form or '')[:80]}); will retry")
             continue
+        _keep_previous(packet)
         save(packet)
         counts[packet["status"]] += 1
         log(f"  {job.get('company')}: {packet['status']}")

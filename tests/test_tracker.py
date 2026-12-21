@@ -206,3 +206,39 @@ def test_approvals_never_reopen_a_sent_application(tmp_path, monkeypatch):
     out = tracker.apply_approvals([{"id": "x1", "decision": "approve", "packet_hash": tracker._packet_hash(p)}])
     assert out["applied"] == [] and out["stale"][0]["why"] == "already sent"
     assert _json.loads((d / "x1.json").read_text())["status"] == "submitted"
+
+
+def test_review_survives_a_rebuild(tmp_path, monkeypatch):
+    """A packet rebuilt after you reviewed it on the page: your approval applies to the
+    version you saw, if it asked the same questions."""
+    import json as _json
+
+    from jobagent import tracker
+    from jobagent.apply import packet as packet_mod
+    d = tmp_path / "packets"
+    d.mkdir()
+    monkeypatch.setattr(tracker, "_packets_dir", lambda: d)
+    monkeypatch.setattr(packet_mod, "packets_dir", lambda: d)
+    monkeypatch.setattr(tracker, "_learned_path", lambda: tmp_path / "learned.json")
+    field = lambda v: {"key": "q1", "label": "Why us?", "required": True, "options": [],  # noqa: E731
+                       "answer": {"value": v, "source": "written", "review": True, "note": ""}}
+    seen = {"id": "x1", "status": "review", "fields": [field("The version you read.")]}
+    (d / "x1.json").write_text(_json.dumps(seen))
+    page_hash = tracker._packet_hash(seen)
+    rebuilt = {"id": "x1", "status": "review", "fields": [field("A redraft you never saw.")]}
+    packet_mod._keep_previous(rebuilt)
+    packet_mod.save(rebuilt)
+    out = tracker.apply_approvals([{"id": "x1", "decision": "approve", "answers": {}, "packet_hash": page_hash}])
+    assert out["applied"] and not out["stale"]
+    saved = _json.loads((d / "x1.json").read_text())
+    assert saved["status"] == "approved" and saved["fields"][0]["answer"]["value"] == "The version you read."
+    assert "previous_fields" not in saved
+    # different questions since: the review can't carry over
+    seen = {"id": "x2", "status": "review", "fields": [field("a")]}
+    (d / "x2.json").write_text(_json.dumps(seen))
+    rebuilt = {"id": "x2", "status": "review", "fields": [{**field("b"), "key": "q9"}]}
+    packet_mod._keep_previous(rebuilt)
+    packet_mod.save(rebuilt)
+    out = tracker.apply_approvals([{"id": "x2", "decision": "approve", "answers": {},
+                                    "packet_hash": tracker._packet_hash(seen)}])
+    assert out["stale"] and not out["applied"]
