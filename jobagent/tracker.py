@@ -220,8 +220,16 @@ def apply_approvals(approvals: list[dict]) -> dict:
             stale.append({"id": jid, "company": p.get("company", ""), "why": "already sent"})
             continue
         if a.get("packet_hash") != _packet_hash(p):
-            stale.append({"id": jid, "company": p.get("company", ""), "why": "packet changed since review"})
-            continue
+            # rebuilt after you reviewed it: your review applies to the version you saw, as
+            # long as that version asked the same questions
+            prev = p.get("previous_fields") or []
+            same = {f.get("key") for f in prev} == {f.get("key") for f in p.get("fields") or []}
+            if a.get("packet_hash") != p.get("previous_hash") or not prev or not same:
+                stale.append({"id": jid, "company": p.get("company", ""), "why": "packet changed since review"})
+                continue
+            p["fields"] = prev
+        p.pop("previous_fields", None)
+        p.pop("previous_hash", None)
         decision = a.get("decision")
         when = a.get("at") or datetime.now(timezone.utc).isoformat(timespec="seconds")
         if decision == "by_hand":
@@ -389,11 +397,23 @@ def archived_applied(skip: set[str] = frozenset()) -> list[dict]:
 # Workday's "Verify your candidate account" emails (from <tenant>@otp.workday.com) carry a
 # link like https://<tenant>.wd3.myworkdayjobs.com/<site>/activate/<token>. The sync task
 # finds them in Gmail; the runner on your PC opens the link before it signs in again.
-VERIFY_LINK = re.compile(r"^https://[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com/[^\s?#]*/activate/[A-Za-z0-9_\-./=%]+$")
+VERIFY_LINK = re.compile(r"^https://[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com/[^\s?#]*/activate/[A-Za-z0-9]+/?(\?[^\s#]*)?$")
+VERIFY_HOURS = 24      # Workday: "The link will expire after 24 hours."
 
 
 def verify_links_path() -> Path:
     return config.DATA_DIR / "workday_verify.json"
+
+
+def fresh_link(when: str) -> bool:
+    """Sent within the last 24 hours (Workday's links expire then)."""
+    try:
+        sent = datetime.fromisoformat(when.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if sent.tzinfo is None:
+        sent = sent.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - sent).total_seconds() < VERIFY_HOURS * 3600
 
 
 def add_verify_links(links: list[dict]) -> dict:
@@ -420,6 +440,9 @@ def add_verify_links(links: list[dict]) -> dict:
             ignored += 1
             continue
         when = str(item.get("date", ""))
+        if not fresh_link(when):
+            ignored += 1
+            continue
         old = stored.get(site)
         if old and old.get("url") == url:
             continue
