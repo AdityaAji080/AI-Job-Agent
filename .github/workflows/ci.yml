@@ -1,0 +1,43 @@
+name: CI
+
+# Every pull request and every push to main. "Stable features" is the gate for a release
+# (release.yml runs it again); "Experimental features" reports on work in progress.
+# Needs no secrets or data repository: tests use the placeholders in tests/ and example/.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  stable:
+    name: Tests (stable features)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12", cache: pip }
+      # LaTeX for the tailored-CV tests (they skip without it, but CI should run them).
+      - run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends
+             texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q -m "not experimental"
+
+  experimental:
+    name: Tests (experimental features)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: "3.12", cache: pip }
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q -m experimental

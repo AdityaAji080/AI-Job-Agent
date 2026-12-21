@@ -9,6 +9,9 @@ from jobagent import config
 from jobagent.apply import packet, runner, workday
 from jobagent.apply.forms import TEXT
 
+# Workday applying is experimental (see STABILITY.md): CI runs these apart from the stable suite.
+pytestmark = pytest.mark.experimental
+
 URL = "https://acme.wd3.myworkdayjobs.com/External/job/Halifax/ML-Engineer_R1"
 MOCK = Path(__file__).parent / "fixtures" / "workday_mock.html"
 

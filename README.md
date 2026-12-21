@@ -8,6 +8,10 @@ cover letter when the posting requires one.
 It runs every morning on GitHub Actions, recording a handful of jobs a day with the freshest
 postings first, and needs no machine left on. See [What it costs](#what-it-costs).
 
+> **Forking this?** Use the [`stable`](https://github.com/AdityaAji080/AI-Job-Agent/tree/stable) branch or the
+> [latest release](https://github.com/AdityaAji080/AI-Job-Agent/releases/latest). `main` carries work in progress, mainly automated
+> applying. [STABILITY.md](STABILITY.md) lists which features are stable, beta and experimental.
+
 ## Why it's built this way
 
 The first version was a single LLM agent with web search and a page fetcher. It worked,
