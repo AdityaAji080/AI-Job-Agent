@@ -147,6 +147,28 @@ def note_account(site: str, **kw) -> None:
     accounts_path().write_text(json.dumps(acc, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def pending_verify_link(site: str) -> str:
+    """The activation link the sync task found in Gmail for this site, not yet opened."""
+    from ..tracker import verify_links_path
+    try:
+        entry = json.loads(verify_links_path().read_text(encoding="utf-8")).get(site) or {}
+    except (OSError, ValueError):
+        return ""
+    return "" if entry.get("used") or accounts().get(site, {}).get("verified") else entry.get("url", "")
+
+
+def mark_verify_link_used(site: str) -> None:
+    from ..tracker import verify_links_path
+    path = verify_links_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if site in data:
+        data[site]["used"] = now()
+        path.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+
+
 # ---------------------------------------------------------------- the password
 
 def password(email: str) -> str | None:
@@ -477,6 +499,7 @@ VERIFY_EMAIL = re.compile(r"verify your (email|account)|verification (email|link
 BAD_LOGIN = re.compile(r"wrong email address or password|invalid (email|user ?name|credentials)|"
                        r"incorrect (email|password)|password is incorrect|account (is )?locked", re.I)
 ACCOUNT_EXISTS = re.compile(r"already (exists|in use|registered)|an account .{0,30}already", re.I)
+SIGN_IN_STEP = re.compile(r"sign ?in|create account", re.I)
 REVIEW_STEP = re.compile(r"^\s*review\s*$", re.I)
 
 
@@ -583,7 +606,25 @@ class Workday:
     def in_form(self) -> bool:
         """Past sign-in: a page of the application shows (the sign-in form can vanish for a
         moment while Workday redraws it, which isn't being signed in)."""
-        return not self.signed_out() and (self.loading() or self.step() != "" or self.upload_page())
+        if self.signed_out() or self.email_choice() is not None:
+            return False
+        step = self.step()
+        if SIGN_IN_STEP.search(step):
+            return False
+        return self.loading() or step != "" or self.upload_page()
+
+    def email_choice(self):
+        """Thomson Reuters: the sign-in page first offers Apple, Google or "Sign in with
+        email". The runner always takes email."""
+        for sel in ("[data-automation-id=SignInWithEmailButton]", "button:has-text('Sign in with email')",
+                    "[role=button]:has-text('Sign in with email')"):
+            loc = self.page.locator(sel)
+            try:
+                if loc.count() and loc.first.is_visible():
+                    return loc.first
+            except Exception:  # noqa: BLE001
+                pass
+        return None
 
     def after_sign_in(self, seconds: int = 25) -> str:
         """What pressing Sign In / Create Account led to: "in", "captcha", "verify", "bad",
@@ -618,9 +659,13 @@ class Workday:
         known = accounts().get(site, {}).get("created_at")
         # wait for the sign-in form or the application to show
         deadline = time.time() + 20
-        while time.time() < deadline and not self.signed_out() and not self.in_form():
+        while time.time() < deadline and not self.signed_out() and not self.in_form() and self.email_choice() is None:
             self.page.wait_for_timeout(700)
         for attempt in range(3):
+            pick = self.email_choice()
+            if pick is not None:
+                self.click(pick)
+                self.settle(1500)
             if self.in_form():
                 return "ok"
             if self.page.locator(CAPTCHA_FRAMES).count() and self.page.locator(CAPTCHA_FRAMES).first.is_visible():
@@ -731,11 +776,13 @@ class Workday:
         values = [str(v) for v in value] if isinstance(value, list) else [str(value)]
         c = f["control"]
         if c == "file":
+            # already there (Workday keeps the CV from the upload page): nothing to do
+            now = self.current(f["key"]) or f.get("value")
+            if now and Path(values[0]).name.lower() in str(now).lower():
+                return ""
             path = file_path(values[0])
             if not path.exists():
                 return f"file missing: {path.name}"
-            if f.get("value") and Path(values[0]).name.lower() in str(f["value"]).lower():
-                return ""
             b.locator("input[type=file]").first.set_input_files(str(path))
             self.page.wait_for_timeout(2500)
             return ""
@@ -1063,6 +1110,16 @@ def run_job(page, p: dict, submit: bool, mode: str, shots: Path, log=print, keep
         res.problems.append("no Workday password saved on this PC: run `python -m jobagent.apply workday-password` once")
         res.status = STOPPED
         return res
+    link = pending_verify_link(host(res.url))
+    if link:
+        # the account's "verify your email" link, from Gmail: opening it is all it takes
+        log(f"  {p.get('company') or host(res.url)}: opening the account's verify link from your email")
+        try:
+            page.goto(link, wait_until="domcontentloaded", timeout=45000)
+            wd.settle(2500)
+        except Exception as e:  # noqa: BLE001
+            log(f"  verify link didn't load ({type(e).__name__})")
+        mark_verify_link_used(host(res.url))
     why = wd.open(res.url)
     if why:
         res.problems.append(f"the Workday application didn't open: {why}")
@@ -1253,8 +1310,9 @@ def _same_wd(wanted, got, kind: str, block: dict | None) -> bool:
     if control == "checkbox":
         return bool(re.match(r"\s*(yes|true|i |agree|accept)", str(wanted), re.I)) == (got == "Yes")
     if control == "date":
-        return re.sub(r"\D", "", str(got)) != "" and (not re.match(r"\d", str(wanted))
-                                                      or re.sub(r"\D", "", str(wanted)) == re.sub(r"\D", "", str(got)))
+        # 04/2022 and 4/2022 are the same date
+        parts = lambda v: [int(x) for x in re.findall(r"\d+", str(v))]  # noqa: E731
+        return parts(got) != [] and (not re.match(r"\d", str(wanted)) or parts(wanted) == parts(got))
     if control in ("listbox", "prompt", "radio") and got:
         # the option picked for the answer ("Canada" -> "Canada (+1)")
         return best_option([str(got)], str(wanted), SELECT) == 0 or _norm(wanted) in _norm(got)

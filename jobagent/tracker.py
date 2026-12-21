@@ -24,6 +24,7 @@ as JOBAGENT_HOME:
   python -m jobagent.tracker silent [days]        # no reply after N days (30) -> no_response
   python -m jobagent.tracker packets out.json     # application packets for the page's review
   python -m jobagent.tracker approvals in.json    # the page's approvals and edits -> packets
+  python -m jobagent.tracker verify-links in.json # Workday "verify your account" links from Gmail
 
 The search run archives marked jobs exactly as it does when you edit jobs.csv by hand.
 """
@@ -383,12 +384,61 @@ def archived_applied(skip: set[str] = frozenset()) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- Workday verify links
+
+# Workday's "Verify your candidate account" emails (from <tenant>@otp.workday.com) carry a
+# link like https://<tenant>.wd3.myworkdayjobs.com/<site>/activate/<token>. The sync task
+# finds them in Gmail; the runner on your PC opens the link before it signs in again.
+VERIFY_LINK = re.compile(r"^https://[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com/[^\s?#]*/activate/[A-Za-z0-9_\-./=%]+$")
+
+
+def verify_links_path() -> Path:
+    return config.DATA_DIR / "workday_verify.json"
+
+
+def add_verify_links(links: list[dict]) -> dict:
+    """Keep the newest activation link per Workday site, for sites the runner made an
+    account on that isn't verified yet. Anything that isn't a Workday activation link is
+    dropped. Returns {"added": [sites], "ignored": n}."""
+    try:
+        accounts = json.loads((config.DATA_DIR / "workday_accounts.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        accounts = {}
+    path = verify_links_path()
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        stored = {}
+    added, ignored = [], 0
+    for item in links:
+        url = str(item.get("url", "")).strip().rstrip(".,)>]")
+        if not VERIFY_LINK.match(url):
+            ignored += 1
+            continue
+        site = url.split("/")[2].lower()
+        if site not in accounts or accounts[site].get("verified"):
+            ignored += 1
+            continue
+        when = str(item.get("date", ""))
+        old = stored.get(site)
+        if old and old.get("url") == url:
+            continue
+        if old and not old.get("used") and old.get("date", "") > when:
+            continue
+        stored[site] = {"url": url, "date": when, "used": ""}
+        added.append(site)
+    if added:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(stored, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    return {"added": added, "ignored": ignored}
+
+
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if not argv:
         sys.exit(__doc__)
     cmd, arg = argv[0], (argv[1] if len(argv) > 1 else None)
-    if cmd in ("apply", "outcomes", "stale", "snapshot", "packets", "approvals") and not arg:
+    if cmd in ("apply", "outcomes", "stale", "snapshot", "packets", "approvals", "verify-links") and not arg:
         sys.exit(f"{cmd} needs a file argument")
     if cmd == "apply":
         print(json.dumps({"changed": apply_marks(_load(arg))}, ensure_ascii=False, indent=1))
@@ -402,6 +452,8 @@ def main(argv: list[str] | None = None) -> None:
         print(json.dumps({"packets": len(docs), "ids": {d["id"]: d["hash"] for d in docs}}))
     elif cmd == "approvals":
         print(json.dumps(apply_approvals(_load(arg)), ensure_ascii=False, indent=1))
+    elif cmd == "verify-links":
+        print(json.dumps(add_verify_links(_load(arg)), ensure_ascii=False))
     elif cmd == "silent":
         days = int(arg) if arg else SILENT_DAYS
         print(json.dumps({"changed": mark_silent(days)}, ensure_ascii=False, indent=1))

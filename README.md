@@ -441,7 +441,10 @@ Next works, and saves the questions to `data/forms/<job id>.json`; it never subm
 next packet update builds a normal packet from them for you to approve. The run after
 that fills every page from the packet and, with `--submit`, submits from the Review page.
 A page with a question the packet lacks stops the job and the packet is rebuilt for you;
-a captcha, an email to verify, or a password the site won't take stops it too. The
+a captcha, an email to verify, or a password the site won't take stops it too. When the
+tracker sync task has Gmail, it saves the site's "Verify your candidate account" link
+(`data/workday_verify.json`, Workday activation links only) and the next run opens it
+before signing in. The
 password is set once with `python -m jobagent.apply workday-password` (kept in Windows
 Credential Manager, or set `JOBAGENT_WORKDAY_PASSWORD`); `data/workday_accounts.json`
 records only which employers have an account.
