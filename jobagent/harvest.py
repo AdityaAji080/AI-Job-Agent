@@ -42,6 +42,7 @@ class Candidate:
     fit: int = 0
     fit_terms: list[str] = field(default_factory=list)
     crowded: str = ""  # why it draws many applicants (large employer, applicant count), or ""
+    senior: str = ""  # why it is a senior role (title, years asked), or ""
     # Date this employer last had a job recorded (any time, tracker or archive), or "" for an
     # employer never recorded. New employers rank first so the tracker keeps widening.
     recorded_before: str = ""
@@ -74,6 +75,8 @@ class Candidate:
             out["note"] = self.note
         if self.crowded:
             out["crowded"] = self.crowded
+        if self.senior:
+            out["senior"] = self.senior
         if self.recorded_before:
             out["employer_recorded_before"] = self.recorded_before
         if self.board_key.startswith("mycareersfuture:"):
@@ -208,7 +211,7 @@ def crowd_reason(postings_on_board: int | None, applicants: int | None) -> str:
 def rank(candidates: list[Candidate]) -> list[Candidate]:
     """Market priority first, then freshness: fresh postings, then recent, then old.
     Within each, crowded postings (large employers, many applicants) come after the rest,
-    and within those, employers already recorded on an earlier run come after new ones.
+    senior ones after the others, and within those, employers already recorded on an earlier run come after new ones.
 
     Fresh postings are ordered best fit to the profile first: they are all new, and
     an early application is worth most there. Recent ones alternate between the best fit
@@ -218,7 +221,7 @@ def rank(candidates: list[Candidate]) -> list[Candidate]:
     groups: dict[tuple, list[Candidate]] = {}
     for c in candidates:
         groups.setdefault((filters.market_rank(c.market), freshness(c), bool(c.crowded),
-                           not c.new_employer), []).append(c)
+                           bool(c.senior), not c.new_employer), []).append(c)
     out: list[Candidate] = []
     for key in sorted(groups):
         group = groups[key]

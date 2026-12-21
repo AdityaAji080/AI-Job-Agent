@@ -71,6 +71,8 @@ jobs:
           LARGE_EMPLOYER_POSTINGS: ${{ vars.LARGE_EMPLOYER_POSTINGS || '150' }}
           CROWDED_APPLICANTS: ${{ vars.CROWDED_APPLICANTS || '100' }}
           MAX_CROWDED_PER_RUN: ${{ vars.MAX_CROWDED_PER_RUN || '2' }}
+          MAX_SENIOR_PER_RUN: ${{ vars.MAX_SENIOR_PER_RUN || '2' }}
+          SENIOR_MIN_YEARS: ${{ vars.SENIOR_MIN_YEARS || '5' }}
           MARKET_RELEASE_AFTER: ${{ vars.MARKET_RELEASE_AFTER || '15' }}
           DISCOVERY_RESERVE: ${{ vars.DISCOVERY_RESERVE || '0.3' }}
           DISCOVERY_EXTRA_USD: ${{ vars.DISCOVERY_EXTRA_USD || '1.50' }}

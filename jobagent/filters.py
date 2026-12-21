@@ -136,6 +136,22 @@ def experience_range(hints: list[str]) -> str:
     return ""
 
 
+_SENIOR_TITLE = re.compile(r"\b(senior|sr\.?|staff|lead|principal|distinguished)\b", re.I)
+_MIN_YEARS = re.compile(r"(\d{1,2})")
+
+
+def senior_reason(title: str, experience: str = "") -> str:
+    """Why a role is senior (a Senior/Staff/Lead/Principal title, or a stated requirement of
+    SENIOR_MIN_YEARS years or more; `experience` is the short form, e.g. '5–10 yrs'), or ""."""
+    m = _SENIOR_TITLE.search(title or "")
+    if m:
+        return f"senior title ({m.group(1)})"
+    y = _MIN_YEARS.search(experience or "")
+    if y and int(y.group(1)) >= config.SENIOR_MIN_YEARS:
+        return f"asks for {experience.strip()}"
+    return ""
+
+
 _PHD = re.compile(r"\bph\.?\s?d\b|doctoral|doctorate", re.I)
 
 

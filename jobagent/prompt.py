@@ -61,6 +61,11 @@ famous names every day. Two rules in `add_jobs` push the run that way:
   own board) or the ad already has {crowded_applicants}+ applicants. Crowded candidates
   carry a `crowded` note and are listed after the others in their freshness group, and at
   most {max_crowded} can be recorded per run.
+- A posting is **senior** when its title says Senior, Sr, Staff, Lead or Principal, or it
+  asks for {senior_years}+ years of experience. Senior roles have drawn far fewer replies
+  than the rest, so they carry a `senior` note, are listed after the others in their group,
+  and at most {max_senior} can be recorded per run. Pass the stated requirement in
+  `experience` so `add_jobs` can tell.
 
 A candidate whose employer already had a job recorded on an earlier run (outside the
 hold-back) carries `employer_recorded_before` with that date, and is listed after
@@ -347,6 +352,7 @@ def system_prompt(*, today: str, resume: str, criteria: str) -> str:
         fresh_days=config.FRESH_DAYS, old_days=config.OLD_DAYS, max_age=config.MAX_POSTING_AGE_DAYS,
         cooldown_days=config.COMPANY_COOLDOWN_DAYS, large_postings=config.LARGE_EMPLOYER_POSTINGS,
         crowded_applicants=config.CROWDED_APPLICANTS, max_crowded=config.MAX_CROWDED_PER_RUN,
+        max_senior=config.MAX_SENIOR_PER_RUN, senior_years=config.SENIOR_MIN_YEARS,
         market_order=market_order_text(), targets_in_order=_and(targets) if targets else "each market",
         find_boards_aim=" and ".join(aims) or "three `find_boards` calls per market",
         mcf_intro=", plus a keyword search of MyCareersFuture, Singapore's national job portal" if sg else "",
