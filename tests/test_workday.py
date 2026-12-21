@@ -12,6 +12,11 @@ from jobagent.apply.forms import TEXT
 # Workday applying is experimental (see STABILITY.md): CI runs these apart from the stable suite.
 pytestmark = pytest.mark.experimental
 
+
+@pytest.fixture(autouse=True)
+def _workday_on(monkeypatch):
+    monkeypatch.setenv("JOBAGENT_EXPERIMENTAL", "workday")
+
 URL = "https://acme.wd3.myworkdayjobs.com/External/job/Halifax/ML-Engineer_R1"
 MOCK = Path(__file__).parent / "fixtures" / "workday_mock.html"
 

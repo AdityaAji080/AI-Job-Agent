@@ -25,6 +25,27 @@ SEEN_CSV = DATA_DIR / "seen.csv"
 BOARDS_CSV = DATA_DIR / "boards.csv"
 RUNS_CSV = DATA_DIR / "runs.csv"
 
+# --- Experimental features (see STABILITY.md) ---------------------------------
+# Off unless named, one per line, in profile/experimental.txt of your data repository,
+# or in the JOBAGENT_EXPERIMENTAL variable (comma-separated; it wins over the file).
+# Known names: workday (applying through Workday).
+
+
+def experimental_features() -> set[str]:
+    raw = os.environ.get("JOBAGENT_EXPERIMENTAL")
+    if raw is None:
+        try:
+            raw = ",".join(line.split("#", 1)[0] for line in (PROFILE_DIR / "experimental.txt").read_text(encoding="utf-8").splitlines())
+        except OSError:
+            raw = ""
+    return {x.strip().lower() for x in raw.split(",") if x.strip()}
+
+
+def experimental(name: str) -> bool:
+    """Whether the experimental feature `name` is switched on (read each time, so a change
+    to the file or the variable applies without a restart)."""
+    return name.lower() in experimental_features()
+
 # --- Run limits -------------------------------------------------------------
 MAX_NEW_JOBS = int(os.environ.get("MAX_NEW_JOBS", "6"))
 # One large board (a university, a big employer) shouldn't fill a run on its own.

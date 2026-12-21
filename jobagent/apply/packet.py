@@ -86,7 +86,7 @@ def _workday_stale(old: dict) -> bool:
     """A by-hand Workday packet is rebuilt once the runner has read its questions (or read
     new ones), and one made before Workday was covered is rebuilt as a Workday packet."""
     url = old.get("url", "")
-    if not workday.is_workday(url):
+    if not workday.is_workday(url) or not config.experimental("workday"):
         return False
     saved = workday.load_saved(old.get("id", ""))
     if old.get("portal") != workday.PORTAL:
@@ -206,7 +206,8 @@ async def _read_forms(jobs: list[dict]) -> dict[str, Form | str]:
     out: dict[str, Form | str] = {}
     async with make_client() as http:
         async def one(job):
-            if workday.is_workday(job["url"]):
+            if workday.is_workday(job["url"]) and config.experimental("workday"):
+                # Experimental (STABILITY.md); switched off, a Workday job is by hand.
                 # Workday shows its questions only after sign-in: the runner reads them on your PC
                 jid = tracker.job_id(job["url"])
                 out[job["url"]] = workday.load_form(jid, job["url"]) or workday.NOT_READ

@@ -29,6 +29,19 @@ say which features you can rely on.
 Lever, SmartRecruiters, Workable, Recruitee and company-run sites stay manual in every
 tier: they run bot checks, and the runner never tries to get past one.
 
+## Switching on an experimental feature
+
+Experimental features are **off by default**. With Workday off, a Workday job gets a
+by-hand packet, like Lever, and the runner never opens a Workday site. To switch one on,
+add its name on a line of `profile/experimental.txt` in your data repository:
+
+```
+# profile/experimental.txt
+workday
+```
+
+The `JOBAGENT_EXPERIMENTAL` environment variable (comma-separated) overrides the file.
+
 ## Branches, CI and releases
 
 - **`main`**: development. Every pull request and push runs **CI** (`ci.yml`) with two

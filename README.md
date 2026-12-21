@@ -437,7 +437,9 @@ Lever jobs are applied to by hand, with their approved answers in the packet; a 
 does the same is recorded as not sent and set aside for you. The runner never tries to
 get past such checks.
 
-**Workday** needs an account at each employer and shows its questions only once you're
+**Workday** is experimental and off unless `profile/experimental.txt` in your data repo
+has a `workday` line (see [STABILITY.md](STABILITY.md)); otherwise Workday jobs are by hand.
+It needs an account at each employer and shows its questions only once you're
 signed in, a page at a time, so a Workday job takes two runs (`jobagent/apply/workday.py`).
 The first signs in (creating the account the first time, with the email in
 `cv_source.yaml` and one Workday password), walks the pages filling only bank facts so
