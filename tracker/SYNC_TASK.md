@@ -1,8 +1,8 @@
 # Job tracker sync: scheduled-task prompt
 
 The prompt a scheduled Claude task runs to keep the Job tracker page and the data repo in
-step. Replace the three placeholders, then create the task (see the README's
-[Tracker page](../README.md#tracker-page-optional) section):
+step. Replace the three placeholders, then create the task (see the guide's
+[Tracker page](../docs/GUIDE.md#tracker-page-optional) section):
 
 - `{CODE_REPO}`: this repository, `owner/name` (your fork)
 - `{DATA_REPO}`: your private data repository, `owner/name`

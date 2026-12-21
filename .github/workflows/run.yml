@@ -36,7 +36,7 @@ jobs:
     timeout-minutes: 60
     env:
       JOBAGENT_HOME: private
-      # Where to search: required. See the README's Setup section.
+      # Where to search: required. See docs/GUIDE.md, Manual setup.
       MARKET_SHARES: ${{ vars.MARKET_SHARES }}
       SIDE_MARKETS: ${{ vars.SIDE_MARKETS }}
       SEARCH_TERMS: ${{ vars.SEARCH_TERMS }}

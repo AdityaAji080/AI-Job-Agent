@@ -38,7 +38,7 @@ Ask the person to confirm, or to set up:
   `gh auth refresh -s workflow`);
 - an **Anthropic API account** at console.anthropic.com with billing set up, and a
   **spending limit** they're comfortable with (Settings → Limits). At the defaults it
-  costs at most about US$90 a month, usually less; see the README's *What it costs*.
+  costs at most about US$90 a month, usually less; see [What it costs](docs/GUIDE.md#what-it-costs).
 
 **Check:** `gh auth status` shows the account and both scopes. Also note their monthly
 spending limit: step 11 checks the settings against it.
@@ -124,7 +124,7 @@ countries).
 
 **Check:** `JOBAGENT_HOME=<data clone> python -m jobagent.cv baseline --out <data clone>/out`
 (outside the public fork: the PDF holds their contact details; don't commit it either) builds a
-PDF (needs `pdflatex`; see the README) without errors. Look at every page.
+PDF (needs `pdflatex`; see [Running locally](docs/GUIDE.md#running-locally)) without errors. Look at every page.
 
 ### 8. ⏸ STOP: confirm the CV
 Show the person the rendered PDF and a list of every number, date and title in the file.
@@ -273,7 +273,7 @@ Tell the person, briefly:
 If you are Claude with artifacts and scheduled tasks, offer the **Tracker page**: a page
 that shows the jobs with Applied/Skip buttons, so they never edit the CSV by hand, plus
 replies from employers read from Gmail if the Gmail connector is on. Set it up as the
-README's *Tracker page* section says, if they want it.
+[Tracker page](docs/GUIDE.md#tracker-page-optional) section of the guide says, if they want it.
 
 ### 18. Wrap up
 Give the person a short summary: their two repos, the schedule, the budget per run, where
