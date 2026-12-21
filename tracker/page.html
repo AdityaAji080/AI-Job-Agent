@@ -120,6 +120,8 @@ button,input,select{font:inherit;color:inherit}
 .pk .acts2{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .pk .msg{font-size:13.5px;color:var(--red)}
 .note{font-size:13px;color:var(--mute)}
+.pager{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;margin:12px 0 4px;font-size:14px;color:var(--mute)}
+.pager:empty{display:none}
 </style>
 <section aria-label="Jobs">
   <div class="tools">
@@ -129,6 +131,7 @@ button,input,select{font:inherit;color:inherit}
       <button type="button" data-t="no" aria-pressed="false">Skipped</button>
       <button type="button" data-t="resp" aria-pressed="false">Responses</button>
     </div>
+    <select id="pkf" aria-label="Application step"><option value="">Every step</option></select>
     <select id="mkt" aria-label="Market"><option value="">All markets</option></select>
     <select id="sort" aria-label="Sort">
       <option value="added">Newest added</option>
@@ -139,6 +142,7 @@ button,input,select{font:inherit;color:inherit}
     <input id="q" type="search" placeholder="Search company, role, notes" aria-label="Search">
   </div>
   <div class="list" id="list"><div class="empty">Loading jobs…</div></div>
+  <nav class="pager" id="pager" aria-label="Pages"></nav>
   <p class="note">Marks save here at once and reach <code>jobs.csv</code> at the next sync. The next search run archives them, as before; archived applications stay in the Applied tab.</p>
 </section>
 </main>
@@ -166,8 +170,29 @@ const AUTO = ["greenhouse","ashby","workday"];   // the sites the applier submit
 // A Workday job whose questions the runner hasn't read yet: the next Apply now reads it (never submits).
 const toRead = p => p && p.status === "by_hand" && p.portal === "workday" && !p.fields.length
   && !p.problems.includes("you chose to apply by hand");
+const auto = p => p && AUTO.includes(p.portal);
+// Where a job to apply to stands: waiting for you on this page, ready for Apply now,
+// Workday questions still to be read, yours to apply by hand, or no packet yet.
+const STEPS = {you:"Waiting for you", ready:"Ready to send", read:"Workday to read", hand:"Apply by hand", none:"No packet yet"};
+function stage(j){
+  const p = packets[j.id];
+  if(!p) return "none";
+  const a = approvals[p.id];
+  if(a) return a.decision==="approve" && auto(p) ? "ready" : "hand";
+  if(p.status==="review" || p.status==="needs_you") return "you";
+  if(p.status==="approved") return auto(p) ? "ready" : "hand";
+  if(toRead(p)) return "read";
+  return "hand";
+}
+const PAGE = 20; let pageNo = 0;
+function pager(total){
+  const pages = Math.max(1, Math.ceil(total / PAGE));
+  if(pageNo >= pages) pageNo = pages - 1;
+  $("pager").innerHTML = pages < 2 ? "" :
+    `<button class="btn" data-pg="-1" ${pageNo?"":"disabled"}>‹ Previous</button><span>Page ${pageNo+1} of ${pages} · ${total} jobs</span><button class="btn" data-pg="1" ${pageNo<pages-1?"":"disabled"}>Next ›</button>`;
+  return [pageNo*PAGE, pageNo*PAGE + PAGE];
+}
 function readyCount(){
-  const auto = p => p && AUTO.includes(p.portal);
   const ready = Object.values(packets).filter(p => p.status === "approved" && auto(p)).length
     + Object.values(approvals).filter(a => a && a.decision === "approve" && auto(packets[a.id]) && packets[a.id].status !== "approved").length;
   const read = Object.values(packets).filter(toRead).length;
@@ -187,15 +212,21 @@ function render(){
   $("pend").textContent = pend ? `${pend} mark${pend>1?"s":""} waiting to sync` : "Everything is synced";
   c.resp = outs.length;
   for(const b of document.querySelectorAll(".tabs button")) b.textContent = {todo:"To apply",yes:"Applied",no:"Skipped",resp:"Responses"}[b.dataset.t] + ` (${c[b.dataset.t]})`;
+  $("pkf").hidden = tab!=="todo";
   if(tab==="resp"){ renderResp(q); return; }
-  let rows = jobs.filter(j => (state(j).eff||"todo")===tab && (!mk||j.market===mk) && (!q || [j.company,j.role,j.why,j.location].join(" ").toLowerCase().includes(q)));
+  const pf = tab==="todo" ? $("pkf").value : "";
+  const todo = jobs.filter(j => !state(j).eff && (!mk||j.market===mk));
+  const n = {}; for(const j of todo){ const st = stage(j); n[st] = (n[st]||0) + 1; }
+  $("pkf").innerHTML = `<option value="">Every step (${todo.length})</option>` + Object.entries(STEPS).map(([k,v])=>`<option value="${k}" ${k===pf?"selected":""}>${v} (${n[k]||0})</option>`).join("");
+  let rows = jobs.filter(j => (state(j).eff||"todo")===tab && (!mk||j.market===mk) && (!pf || stage(j)===pf) && (!q || [j.company,j.role,j.why,j.location].join(" ").toLowerCase().includes(q)));
   const by = {added:(a,b)=>b.date_added.localeCompare(a.date_added)||b.posted.localeCompare(a.posted),
     posted:(a,b)=>(b.posted||"").localeCompare(a.posted||""),
     market:(a,b)=>rank(a.market)-rank(b.market)||b.date_added.localeCompare(a.date_added),
     company:(a,b)=>a.company.localeCompare(b.company)};
   rows.sort(by[so]);
+  const [from, to] = pager(rows.length);
   if(!rows.length){ $("list").innerHTML = `<div class="empty">${jobs.length?"Nothing here with these filters.":"No jobs yet: they arrive at the next sync."}</div>`; return; }
-  $("list").innerHTML = rows.map(j => {
+  $("list").innerHTML = rows.slice(from, to).map(j => {
     const s = state(j), b = busy.has(j.id), fresh = j.date_added===today;
     const tag = j.archived ? (LABEL[j.status] ? `<span class="tag ${esc(j.status)}">${esc(LABEL[j.status])}</span>` : `<span class="tag d">archived</span>`)
       : s.pending ? `<span class="tag p">waiting to sync</span>` : s.eff ? `<span class="tag d">in jobs.csv</span>` : "";
@@ -293,8 +324,9 @@ async function decide(id, decision){
 const LABEL = {rejected:"Rejected", no_response:"No response (30 days)", assessment:"Assessment", interview:"Interview", offer:"Offer"};
 function renderResp(q){
   const rows = outs.filter(o => !q || [o.company,o.role,o.subject].join(" ").toLowerCase().includes(q)).sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+  const [from, to] = pager(rows.length);
   if(!rows.length){ $("list").innerHTML = `<div class="empty">${outs.length?"Nothing matches this search.":"No replies found yet. Each sync checks Gmail for interviews, assessments, offers and rejections."}</div>`; return; }
-  $("list").innerHTML = rows.map(o => `<article class="job out-${esc(o.status)}">
+  $("list").innerHTML = rows.slice(from, to).map(o => `<article class="job out-${esc(o.status)}">
     <div class="top"><div class="co">${esc(o.company)} <span>· ${esc(o.role)}</span></div><span class="tag ${esc(o.status)}">${esc(LABEL[o.status]||o.status)}</span></div>
     <div class="meta"><span>reply ${esc(ago(String(o.date||"").slice(0,10)))}</span>${o.applied_on?`<span>applied ${esc(ago(o.applied_on))}</span>`:""}</div>
     <p class="why open">${esc(o.subject)}</p>
@@ -325,9 +357,10 @@ async function mark(id, val){
   busy.delete(id); render();
 }
 
-document.querySelector(".tabs").addEventListener("click", e => { const b = e.target.closest("button"); if(!b) return; tab = b.dataset.t; for(const x of document.querySelectorAll(".tabs button")) x.setAttribute("aria-pressed", x===b); render(); });
-for(const id of ["mkt","sort"]) $(id).addEventListener("change", render);
-$("q").addEventListener("input", render);
+document.querySelector(".tabs").addEventListener("click", e => { const b = e.target.closest("button"); if(!b) return; tab = b.dataset.t; pageNo = 0; for(const x of document.querySelectorAll(".tabs button")) x.setAttribute("aria-pressed", x===b); render(); });
+for(const id of ["pkf","mkt","sort"]) $(id).addEventListener("change", () => { pageNo = 0; render(); });
+$("q").addEventListener("input", () => { pageNo = 0; render(); });
+$("pager").addEventListener("click", e => { const b = e.target.closest("button[data-pg]"); if(!b) return; pageNo += Number(b.dataset.pg); render(); $("list").scrollIntoView({block:"start"}); });
 $("list").addEventListener("click", e => {
   const w = e.target.closest(".why"); if(w){ w.classList.toggle("open"); return; }
   const b = e.target.closest("button[data-a]"); if(!b) return;
