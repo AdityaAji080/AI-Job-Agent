@@ -1110,16 +1110,17 @@ def run_job(page, p: dict, submit: bool, mode: str, shots: Path, log=print, keep
         res.problems.append("no Workday password saved on this PC: run `python -m jobagent.apply workday-password` once")
         res.status = STOPPED
         return res
+    from ..tracker import VERIFY_LINK
     link = pending_verify_link(host(res.url))
-    if link:
+    if link and VERIFY_LINK.match(link) and host(link) == host(res.url):
         # the account's "verify your email" link, from Gmail: opening it is all it takes
         log(f"  {p.get('company') or host(res.url)}: opening the account's verify link from your email")
         try:
             page.goto(link, wait_until="domcontentloaded", timeout=45000)
             wd.settle(2500)
-        except Exception as e:  # noqa: BLE001
+            mark_verify_link_used(host(res.url))
+        except Exception as e:  # noqa: BLE001  (kept for the next run)
             log(f"  verify link didn't load ({type(e).__name__})")
-        mark_verify_link_used(host(res.url))
     why = wd.open(res.url)
     if why:
         res.problems.append(f"the Workday application didn't open: {why}")
