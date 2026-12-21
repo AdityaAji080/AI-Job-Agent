@@ -212,6 +212,11 @@ texlive-latex-extra texlive-fonts-recommended`; on Windows, MiKTeX with "install
 packages on-the-fly" turned on. On Windows PowerShell, set variables with
 `$env:JOBAGENT_HOME = "private"` instead of the `NAME=value` prefix.
 
+Before you push changes to your fork, check that none of your own details slipped into
+it: `JOBAGENT_HOME=private python -m jobagent.privacy` reads your name, email, phone
+numbers and profile links from the private profile and lists every tracked file line
+that holds one (without printing the value). It exits 1 when it finds any.
+
 ## Tailored CVs
 
 Three ways to get one:
