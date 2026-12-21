@@ -116,6 +116,12 @@ function render(){
     return;
   }
   if (S.view==="done") { app.innerHTML = `<h2>Application Submitted</h2><p>Your application has been submitted.</p>`; return; }
+  if ((S.view==="create" || S.view==="signin") && S.chooser && !S.chose) {
+    // like Thomson Reuters: Apple, Google, or email first
+    app.innerHTML = `${progress()}<h3>Sign In</h3><button>Sign in with Apple</button><button>Sign in with Google</button><button data-automation-id="SignInWithEmailButton">Sign in with email</button>`;
+    app.querySelector("[data-automation-id=SignInWithEmailButton]").onclick = () => { S.chose = true; render(); };
+    return;
+  }
   if (S.view==="create" || S.view==="signin") {
     const create = S.view==="create";
     app.innerHTML = `${progress()}<form data-automation-id="signInFormo" onsubmit="return false">${S.notice?`<p>${S.notice}</p>`:""}
@@ -213,5 +219,9 @@ function render(){
     if (!bad) { S.step += 1; S.loading = true; render(); }
   };
 }
-render();
+if (location.pathname.includes("/activate/")) {
+  // the link in the "Verify your candidate account" email
+  S.verify = false; S.view = "job"; S.notice = ""; save();
+  app.innerHTML = "<p>Your account has been verified.</p>";
+} else render();
 </script></body></html>
