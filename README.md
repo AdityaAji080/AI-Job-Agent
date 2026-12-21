@@ -68,9 +68,78 @@ flowchart LR
 | Workday applying | Creates the account, reads the questions page by page, then fills and submits. Off unless you switch it on | Experimental |
 | Privacy check | `python -m jobagent.privacy` finds your own details in the code repo before you push | Stable |
 
-The costs are Anthropic API use only. That is up to about $3.50 per daily search at the
-defaults, plus about $0.07 to $0.14 per CV; see [What it costs](docs/GUIDE.md#what-it-costs).
 How each part works and every setting are covered in the **[full guide](docs/GUIDE.md)**.
+
+## What it costs
+
+GitHub Actions is free for a public repository, so the only cost is the Anthropic API.
+Every limit below is a setting you can change.
+
+| Part | Cost | At the defaults |
+| --- | --- | --- |
+| Daily search | Capped by `MAX_BUDGET_USD` plus `DISCOVERY_EXTRA_USD` | at most $3.50 a run. With the larger model it has averaged about $2.40 |
+| Tailored CV | About $0.07 to $0.14 each, at Batch API prices | up to 6 a day, so about $0.40 to $0.85 |
+| Cover letter | About $0.05 to $0.08 each | only where a posting requires one |
+| Application packets | One small request per job, only for questions the answer bank can't settle | a few cents a day |
+| Runner, tracker page | No API cost. The runner runs on your PC, and the page uses your Claude plan | none |
+
+A month at the defaults costs at most about $135, and usually far less. A **harvest-only**
+run reads every board without calling a model and costs nothing, so you can check your
+setup for free. Each run's real cost goes to `data/runs.csv`, and each CV's cost goes to
+its `review.json`. Set a monthly spending limit in the Anthropic Console as a backstop.
+
+## Which AI models it works with
+
+**Running the agent needs Claude, through an Anthropic API key.** The parts use Anthropic
+features that have no drop-in equivalent elsewhere: the Claude Agent SDK for the search
+session, the Batch API for half-price CVs, structured outputs, and server-side web search
+for company research. Other providers such as OpenAI, Gemini or local models would need
+those parts rewritten.
+
+Within Claude, you choose the models:
+
+| Setting | Used for | Default |
+| --- | --- | --- |
+| `JOBAGENT_MODEL` | the daily search and judging | `sonnet` (set `opus` for the larger model) |
+| `TAILOR_DRAFT_MODEL` | drafting and revising CVs and letters | Claude Opus |
+| `TAILOR_REVIEW_MODEL` | company research, the hiring-manager review, answer drafting | Claude Sonnet |
+
+`python -m jobagent.cv.evaluate` measures CV quality against cost across model setups
+before you switch.
+
+**Setting it up works with any AI coding agent** that can run a shell and the GitHub CLI.
+That includes Claude Code, Codex, Gemini CLI and Cursor. [SETUP.md](SETUP.md) is written
+as a checklist for any of them, so it doesn't rely on one vendor's features. The optional
+tracker page is the one part that needs a Claude plan, because it runs as a Claude
+artifact with a scheduled task.
+
+## Make your own
+
+Fork it and set it up for yourself with one prompt to an AI coding agent. Copy this into
+Claude Code or any other agent that can run a shell and the GitHub CLI:
+
+```text
+Set up AI Job Agent for me by following SETUP.md in
+https://github.com/AdityaAji080/AI-Job-Agent, step by step.
+Keep my CV and all personal data in a private repository, never in the public fork.
+Ask me before anything that costs money, and tell me where to paste keys myself
+instead of asking for them in the chat.
+```
+
+[SETUP.md](SETUP.md) is the agent's checklist. The agent forks this repo, creates your
+private data repo, and turns your CV into the structured source that tailored CVs draw on.
+It then writes your criteria with you, sets your countries and budget, and runs a free
+boards-only check before the first paid run. It stops whenever it needs you: to sign in,
+to paste your Anthropic key and GitHub token into GitHub, to confirm your CV, and before
+spending money. Expect about an hour, most of it on your CV and on what you're looking for.
+
+You'll need:
+
+- a GitHub account, signed in to the `gh` CLI;
+- an Anthropic API key with billing and a spending limit set;
+- your current CV (PDF, Word or text).
+
+Prefer to do it by hand? Follow [Manual setup](docs/GUIDE.md#manual-setup) in the guide.
 
 ## Project layout
 
@@ -114,31 +183,3 @@ STABILITY.md      feature tiers, CI and releases
 Your private data repo holds `profile/` (your CV source, criteria and answer bank) and
 `data/` (the tracker, CVs, packets and run history). The guide lists
 [every data file](docs/GUIDE.md#the-data-files).
-
-## Setup
-
-The whole agent can be set up with one prompt to an AI coding agent. Use Claude Code or
-any other agent that can run a shell and the GitHub CLI. Copy this into it:
-
-```text
-Set up AI Job Agent for me by following SETUP.md in
-https://github.com/AdityaAji080/AI-Job-Agent, step by step.
-Keep my CV and all personal data in a private repository, never in the public fork.
-Ask me before anything that costs money, and tell me where to paste keys myself
-instead of asking for them in the chat.
-```
-
-[SETUP.md](SETUP.md) is the agent's checklist. The agent forks this repo, creates your
-private data repo, and turns your CV into the structured source that tailored CVs draw on.
-It then writes your criteria with you, sets your countries and budget, and runs a free
-boards-only check before the first paid run. It stops whenever it needs you: to sign in,
-to paste your Anthropic key and GitHub token into GitHub, to confirm your CV, and before
-spending money. Expect about an hour, most of it on your CV and on what you're looking for.
-
-You'll need:
-
-- a GitHub account, signed in to the `gh` CLI;
-- an Anthropic API key with billing and a spending limit set;
-- your current CV (PDF, Word or text).
-
-Prefer to do it by hand? Follow [Manual setup](docs/GUIDE.md#manual-setup) in the guide.

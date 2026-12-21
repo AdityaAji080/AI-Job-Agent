@@ -38,7 +38,7 @@ Ask the person to confirm, or to set up:
   `gh auth refresh -s workflow`);
 - an **Anthropic API account** at console.anthropic.com with billing set up, and a
   **spending limit** they're comfortable with (Settings → Limits). At the defaults it
-  costs at most about US$90 a month, usually less; see [What it costs](docs/GUIDE.md#what-it-costs).
+  costs at most about US$135 a month, usually less; see [What it costs](README.md#what-it-costs).
 
 **Check:** `gh auth status` shows the account and both scopes. Also note their monthly
 spending limit: step 11 checks the settings against it.
