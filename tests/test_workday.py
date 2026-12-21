@@ -289,11 +289,14 @@ def test_verify_link_from_gmail_is_opened_then_sign_in(home, page):
     assert any("verify your Workday account" in x for x in res.problems), res.problems
 
     site = "acme.wd3.myworkdayjobs.com"
-    link = f"https://{site}/External/activate/abc123"
-    got = tracker.add_verify_links([{"url": link, "date": "2026-12-21T06:00:00Z"},
-                                    {"url": "https://evil.example.com/activate/x"},
-                                    {"url": "https://other.wd1.myworkdayjobs.com/Ext/activate/y"}])
-    assert got == {"added": [site], "ignored": 2}
+    from datetime import datetime, timedelta, timezone
+    sent = datetime.now(timezone.utc) - timedelta(hours=1)
+    link = f"https://{site}/External/activate/abc123/?redirect=%2Fen-US%2FExternal%2Fjob%2FX%2Fapply"
+    got = tracker.add_verify_links([{"url": f"https://{site}/External/activate/old1/", "date": (sent - timedelta(days=2)).isoformat()},
+                                    {"url": link, "date": sent.isoformat()},
+                                    {"url": "https://evil.example.com/activate/x", "date": sent.isoformat()},
+                                    {"url": "https://other.wd1.myworkdayjobs.com/Ext/activate/y", "date": sent.isoformat()}])
+    assert got == {"added": [site], "ignored": 3}
     assert workday.pending_verify_link(site) == link
 
     page.evaluate("sessionStorage.setItem('wd', JSON.stringify({...JSON.parse(sessionStorage.getItem('wd')), view: 'job', step: 0}))")
