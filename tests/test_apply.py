@@ -36,8 +36,8 @@ def by_key(fields):
 # ---------------------------------------------------------------- locating forms
 
 @pytest.mark.parametrize("url,expected", [
-    ("https://job-boards.greenhouse.io/temus/jobs/5490250008", ("greenhouse", "temus", "5490250008")),
-    ("https://job-boards.eu.greenhouse.io/binance/jobs/5025513101", ("greenhouse", "binance", "5025513101")),
+    ("https://job-boards.greenhouse.io/acme/jobs/5490250008", ("greenhouse", "acme", "5490250008")),
+    ("https://job-boards.eu.greenhouse.io/globex/jobs/5025513101", ("greenhouse", "globex", "5025513101")),
     ("https://boards.greenhouse.io/embed/job_app?for=acme&token=123", ("greenhouse", "acme", "123")),
     ("https://jobs.ashbyhq.com/wealthsimple/e9261541-3693", ("ashby", "wealthsimple", "e9261541-3693")),
     ("https://jobs.lever.co/sonarsource/01f62bc5/apply", ("lever", "sonarsource", "01f62bc5")),

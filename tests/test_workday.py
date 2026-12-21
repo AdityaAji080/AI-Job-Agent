@@ -242,7 +242,7 @@ def test_lone_consent_checkbox():
 
 
 def test_new_account_that_must_be_verified(home, page):
-    """Motorola: after Create Account the form vanishes for a moment, then comes back asking
+    """Some sites: after Create Account the form vanishes for a moment, then comes back asking
     you to verify by email. That's a stop for you, not being signed in."""
     p = _packet(home)
     page.goto(URL)
@@ -273,7 +273,7 @@ def test_open_says_why(home, page):
 
 
 def test_sign_in_chooser_takes_email(home, page):
-    """Thomson Reuters: the sign-in page offers Apple, Google or email first."""
+    """Some sites: the sign-in page offers Apple, Google or email first."""
     p = _packet(home)
     page.goto(URL)
     page.evaluate("sessionStorage.setItem('wd', JSON.stringify({view: 'job', accounts: {}, answers: {}, step: 0, chooser: true}))")

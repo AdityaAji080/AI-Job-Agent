@@ -373,7 +373,7 @@ def workday_answer(f: Field, ctx: dict):
         country = _by_market(_bank(ctx["bank"], "location", "country"), ctx.get("market", ""))
         return Answer(country, BANK) if country else None
     if re.search(r"how did you (hear|find)", label, re.I) and f.options:
-        # Workday lists sources as "Category: Item" ("Career Site: BMO Careers (Canada)")
+        # Workday lists sources as "Category: Item" ("Career Site: Acme Careers (Canada)")
         heard = str(_bank(ctx["bank"], "how_heard") or "")
         i = best_option(f.options, heard, SELECT) if heard else None
         if i is not None:
@@ -617,7 +617,7 @@ class Workday:
         return self.loading() or step != "" or self.upload_page()
 
     def email_choice(self):
-        """Thomson Reuters: the sign-in page first offers Apple, Google or "Sign in with
+        """Some sites' sign-in page first offers Apple, Google or "Sign in with
         email". The runner always takes email."""
         for sel in ("[data-automation-id=SignInWithEmailButton]", "button:has-text('Sign in with email')",
                     "[role=button]:has-text('Sign in with email')"):
@@ -730,7 +730,7 @@ class Workday:
         return loc
 
     def options(self) -> list:
-        # not the chosen item of a search box (BMO's Country Phone Code shows its choice as a
+        # not the chosen item of a search box (some sites' Country Phone Code shows its choice as a
         # role=option chip holding a promptOption): it is always there, and isn't a list
         loc = self.page.locator("[data-automation-id=promptOption]:not([data-automation-id=selectedItem] *), "
                                 "[role=option]:not([data-automation-id=selectedItem]):not([data-automation-id=selectedItem] *)")
@@ -926,7 +926,7 @@ class Workday:
 
     def ready(self) -> bool:
         """The page's own content is showing: Workday moves the progress bar before the
-        page under it has loaded (seen on BMO's My Information)."""
+        page under it has loaded (seen on some sites' My Information page)."""
         if self.loading():
             return False
         if REVIEW_STEP.match(self.step()):

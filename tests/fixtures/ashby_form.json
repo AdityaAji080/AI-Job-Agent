@@ -68,7 +68,7 @@
         "id": "f",
         "field": {
          "path": "543134d0",
-         "title": "Why Wealthsimple?",
+         "title": "Why Acme?",
          "type": "LongText"
         },
         "isRequired": false,
@@ -79,7 +79,7 @@
         "id": "g",
         "field": {
          "path": "09d2b073",
-         "title": "At Wealthsimple, we deeply value diversity, equity, inclusion and belonging. This is optional, however if you feel comfortable, what are your pronouns?",
+         "title": "At Acme, we deeply value diversity, equity, inclusion and belonging. This is optional, however if you feel comfortable, what are your pronouns?",
          "type": "String"
         },
         "isRequired": false,

@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!-- A small stand-in for a Workday application, built from the data-automation-id names a
-     real one (BMO's) uses: job page, Apply choices, create account / sign in, then pages
+     real one uses: job page, Apply choices, create account / sign in, then pages
      of questions with Workday's own dropdowns, a click_filter layer over buttons, and a
      Review page with Submit. Used by tests/test_workday.py. -->
 <html><head><meta charset="utf-8"><title>Acme careers</title>
@@ -117,7 +117,7 @@ function render(){
   }
   if (S.view==="done") { app.innerHTML = `<h2>Application Submitted</h2><p>Your application has been submitted.</p>`; return; }
   if ((S.view==="create" || S.view==="signin") && S.chooser && !S.chose) {
-    // like Thomson Reuters: Apple, Google, or email first
+    // some sites: Apple, Google, or email first
     app.innerHTML = `${progress()}<h3>Sign In</h3><button>Sign in with Apple</button><button>Sign in with Google</button><button data-automation-id="SignInWithEmailButton">Sign in with email</button>`;
     app.querySelector("[data-automation-id=SignInWithEmailButton]").onclick = () => { S.chose = true; render(); };
     return;
@@ -142,7 +142,7 @@ function render(){
         if (S.accounts[em]) return msg("An account with this email address already exists.");
         S.accounts[em] = pw;
         if (S.verify) {
-          // like Motorola: the form goes for a moment, then comes back asking you to verify
+          // some sites: the form goes for a moment, then comes back asking you to verify
           app.innerHTML = ""; save();
           setTimeout(() => { S.view = "signin"; S.notice = "An email has been sent to you. Please verify your account."; render(); }, 1500);
           return;
@@ -157,14 +157,14 @@ function render(){
   }
   const name = STEPS[S.step];
   if (S.loading) {
-    // like BMO: the progress bar moves first, the page comes a moment later
+    // some sites: the progress bar moves first, the page comes a moment later
     app.innerHTML = `${progress()}<div data-automation-id="applyFlowLoadingPage">Loading</div>`;
     setTimeout(() => { S.loading = false; render(); }, 1500);
     return;
   }
   if (name==="Autofill with Resume") {
     app.innerHTML = `${progress()}<div data-automation-id="applyFlowAutoFillPage"><div data-automation-id="resumeUpload"><input type="file" data-automation-id="file-upload-input-ref"><div data-automation-id="file-upload-item-name">${S.resume||""}</div></div></div>${button("pageFooterNextButton","Continue")}`;
-    // like Manulife: the upload shows "Successfully Uploaded!" in an alert, and Continue
+    // some sites: the upload shows "Successfully Uploaded!" in an alert, and Continue
     // stays greyed out while Workday reads the CV
     if (S.resume) app.querySelector("[data-automation-id=resumeUpload]").appendChild(el(`<div role="alert" data-automation-id="file-upload-successful">${S.resume}: Successfully Uploaded!</div>`));
     const cont = app.querySelector("[data-automation-id=pageFooterNextButton]");
