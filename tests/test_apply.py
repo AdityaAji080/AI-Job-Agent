@@ -479,3 +479,21 @@ def test_questions_meant_for_ai_are_never_answered():
     assert client.asked == []                                   # the model never sees them
     assert got["trap"] == (None, answers.AI_TRAP_NOTE)          # required: comes to you blank
     assert got["hid"].value == "" and got["hid"].source == SKIP
+
+
+def test_optional_questions_are_left_blank_unless_the_bank_or_cv_covers_them():
+    extra = forms.Field("additionalInformation", "Additional information", kind=forms.LONG_TEXT)
+    pay = forms.Field("salary", "Expected salary", kind=forms.TEXT)
+    company = forms.Field("currentCompany", "Current company", kind=forms.TEXT)
+    link = forms.Field("LinkedIn", "LinkedIn", kind=forms.TEXT)
+    why = forms.Field("why", "Why do you want to join us?", kind=forms.LONG_TEXT, required=True)
+    client = FakeClient({"why": {"answer": "Your robots.", "grounded_in": "cv"},
+                         "additionalInformation": {"answer": "Something odd.", "grounded_in": "cv"}})
+    b = bank()
+    b["current_employer"] = "None (recent graduate, available immediately)"
+    form = forms.Form("greenhouse", "u", [extra, pay, company, link, why])
+    got, _ = packet.answer_form(form, {"url": "u", "market": "Singapore", "cv": "c.pdf"}, SOURCE, b, client)
+    assert client.asked == ["why"]                                # only the required question is written
+    for k in ("additionalInformation", "salary", "currentCompany"):
+        assert got[k].value == "" and got[k].source == SKIP, k
+    assert got["LinkedIn"].value                                   # a fact from your CV still goes in

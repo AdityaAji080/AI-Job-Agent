@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -22,7 +24,7 @@ from .. import config, postings, store, tracker
 from ..ats.base import make_client
 from ..registry import Registry
 from . import draft, workday
-from .answers import AI_TRAP_NOTE, SKIP, Answer, Missing, answer_by_rule, is_salary, load_bank, meant_for_ai
+from .answers import AI_TRAP_NOTE, SKIP, Answer, Missing, answer_by_rule, load_bank, meant_for_ai
 from .forms import Field, Form, FormError, locate, read_form
 
 REVIEW, NEEDS_YOU, BY_HAND = "review", "needs_you", "by_hand"
@@ -53,7 +55,7 @@ def _greenhouse_boards() -> dict[str, str]:
 
 
 # Raise when the way answers are drafted changes, so packets not yet approved are rebuilt.
-ANSWERS_VERSION = 6
+ANSWERS_VERSION = 7         # 7: optional questions not covered by the bank are left blank
 
 
 def bank_hash(bank: dict) -> str:
@@ -143,6 +145,14 @@ def build(job: dict, form: Form | None, answers: dict[str, Answer | tuple], prob
     }
 
 
+_NONE = re.compile(r"\s*(none|n/?a|not applicable|nil|-+)\b", re.I)
+
+
+def _says_none(value) -> bool:
+    """A bank answer that amounts to "nothing" ("None (recent graduate)", "Not applicable")."""
+    return isinstance(value, str) and bool(_NONE.match(value))
+
+
 def answer_form(form: Form, job: dict, source: dict, bank: dict, client=None) -> tuple[dict, list[dict]]:
     """Rules first; the model only for what the rules leave open."""
     ctx = {"bank": bank, "source": source, "market": job.get("market", ""), "company": job.get("company", ""),
@@ -163,7 +173,12 @@ def answer_form(form: Form, job: dict, source: dict, bank: dict, client=None) ->
         if wd and (a is None or isinstance(a, Missing)) and f.key in had:
             # what Workday itself filled in from your CV or account (your work history)
             a = Answer(had[f.key], "page", note="as Workday filled it in from your CV or account")
-        if isinstance(a, Answer) and a.base and client is not None:
+        if isinstance(a, Answer) and not f.required and _says_none(a.value):
+            # an optional question your bank answers with "none" / "not applicable": blank says it better
+            answers[f.key] = Answer("", SKIP, note=f"optional; your bank has none ({str(a.value)[:60]})")
+        elif isinstance(a, Answer) and a.base and not f.required:
+            answers[f.key] = replace(a, base=False)    # optional: your bank's own words, never reworded
+        elif isinstance(a, Answer) and a.base and client is not None:
             bases[f.key] = a          # reworded by the model; kept as is if that fails
             rest.append(f)
         elif isinstance(a, Missing):
@@ -174,9 +189,11 @@ def answer_form(form: Form, job: dict, source: dict, bank: dict, client=None) ->
             # Self-identification is the bank's alone, never the model's.
             answers[f.key] = Answer("", SKIP, note="not in the bank") if not f.required \
                 else (None, "self-identification answer missing from the bank")
-        elif f.required or is_salary(f) or f.kind == "long_text":
+        elif f.required:
             rest.append(f)
         else:
+            # Optional and not covered by your bank or CV ("Additional information", an
+            # optional salary or cover-letter box): left blank, never written by the model.
             answers[f.key] = Answer("", SKIP, note="optional; left blank")
     usage: list[dict] = []
     if rest:
