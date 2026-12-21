@@ -90,8 +90,20 @@ def runs_dir() -> Path:
 
 # ---------------------------------------------------------------- the queue
 
+def open_jobs() -> set[str] | None:
+    """Ids of the jobs still to apply to in jobs.csv (not applied, skipped or archived by the
+    search run); None when there's no jobs.csv to go by."""
+    from .. import tracker
+    if not config.JOBS_CSV.exists():
+        return None
+    _, rows = tracker._read(config.JOBS_CSV)
+    return {tracker.job_id(r["url"]) for r in rows if r.get("url") and not (r.get("applied") or "").strip()}
+
+
 def queue(only: list[str] | None = None) -> list[dict]:
-    """Approved packets not yet submitted, on a portal the runner fills, oldest approval first."""
+    """Approved packets not yet submitted, on a portal the runner fills, oldest approval first.
+    A job that has left your list meanwhile (applied, skipped or archived) is left out."""
+    still = open_jobs()
     out = []
     for path in sorted(packets_dir().glob("*.json")):
         try:
@@ -101,6 +113,8 @@ def queue(only: list[str] | None = None) -> list[dict]:
         if only and p.get("id") not in only:
             continue
         if p.get("status") != APPROVED or p.get("portal") not in PORTALS or not p.get("apply_url"):
+            continue
+        if still is not None and p.get("id") not in still:
             continue
         if p.get("portal") == "workday" and not config.experimental("workday"):
             continue    # experimental, switched off (STABILITY.md)
@@ -137,6 +151,7 @@ def read_queue(only: list[str] | None = None) -> list[dict]:
     from . import workday
     if not config.experimental("workday"):
         return []
+    still = open_jobs()
     out = []
     for path in sorted(packets_dir().glob("*.json")):
         try:
@@ -147,6 +162,8 @@ def read_queue(only: list[str] | None = None) -> list[dict]:
             continue
         if p.get("status") != "by_hand" or p.get("fields") or not workday.is_workday(p.get("url", "")):
             continue
+        if still is not None and p.get("id") not in still:
+            continue        # applied, skipped or archived since: nothing to read
         problems = p.get("problems") or []
         if CHOSE_BY_HAND in problems:
             continue
@@ -815,7 +832,10 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
         return res
     page.set_default_timeout(10000)     # a field that won't take an answer costs 10 s, not 30
     form = Page(page, p.get("portal", ""))
-    fields = [f for f in p.get("fields") or [] if wanted_value(f) is not None]
+    from .answers import meant_for_ai
+    # a question planted for AI tools is never filled, whatever the packet says
+    fields = [f for f in p.get("fields") or []
+              if wanted_value(f) is not None and not meant_for_ai(f.get("label", ""), f.get("help", "") or f.get("description", ""))]
     for f in fields:
         value = wanted_value(f)
         try:

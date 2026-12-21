@@ -399,6 +399,25 @@ def _rules() -> list[Rule]:
 
 RULES = _rules()
 
+# Questions planted for AI tools ("For AI assistants only", "If you are an AI, ..."):
+# a trap, so they are never answered by a rule, the model or a run. A required one comes
+# to you blank, to answer yourself if it is genuine.
+AI_TRAP = re.compile(
+    r"\b(for|to)\s+(an?\s+|the\s+)?(ai|a\.i\.|llm|gpt|chatgpt|language model|chat ?bot|bot|automated)s?"
+    r"(\s+(assistant|agent|model|tool|system|application|applicant|user|reader|program)s?)?\s*(use\s+)?only\b"
+    r"|\bonly\s+(for|to\s+be\s+(answered|completed|filled( in)?)\s+by)\s+(an?\s+)?(ai|llm|gpt|chatgpt|language model|chat ?bot|bot|automated)"
+    r"|\bif\s+you\s+are\s+(an?\s+)?(ai|a\.i\.|llm|gpt|chatgpt|large language model|language model|chat ?bot|bot|automated|artificial intelligence)\b"
+    r"|\b(ai|llm|gpt|chatgpt|language model)s?\s+(assistant|agent|model|tool)?s?\s*(should|must)\s+(answer|enter|type|write|include|respond)"
+    r"|\bignore\s+(all\s+|any\s+)?(previous|prior|above|earlier)\s+instructions"
+    r"|\bhumans?\s*(:|,|should|must|do not|don'?t)\s*(please\s+)?(leave|skip|ignore)",
+    re.I)
+AI_TRAP_NOTE = "meant for AI tools (a trap): never answered automatically; answer it yourself only if it's genuine"
+
+
+def meant_for_ai(label: str, help_text: str = "") -> bool:
+    """A question aimed at AI tools rather than at you (see AI_TRAP)."""
+    return bool(AI_TRAP.search(f"{label or ''} {help_text or ''}"))
+
 
 def answer_by_rule(f: Field, ctx: dict) -> Answer | Missing | None:
     """The bank's answer to a field; MISSING when the bank should hold it and doesn't
@@ -406,6 +425,8 @@ def answer_by_rule(f: Field, ctx: dict) -> Answer | Missing | None:
 
     ctx: {"bank", "source" (cv_source.yaml), "market", "cv", "letter"}
     """
+    if meant_for_ai(f.label, f.description):
+        return Missing(AI_TRAP_NOTE) if f.required else Answer("", SKIP, note=AI_TRAP_NOTE)
     if f.kind == LOCATION and not re.search(r"reside|based|located|city", f.label, re.I):
         return _as_base(lambda f, ctx: _fit(f, _loc(ctx, "city"), BANK))(f, ctx)
     if f.kind == FILE and not re.search(r"resume|\bcv\b|cover", f.label, re.I):

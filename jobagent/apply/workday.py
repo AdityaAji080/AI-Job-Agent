@@ -224,13 +224,14 @@ def phone_parts(number: str) -> tuple[str, str]:
     return m.group(1), re.sub(r"\D", "", m.group(2))
 
 
+PHONE_CODE = re.compile(r"country\s*(/\s*(region|territory)\s*)?phone code", re.I)   # "Country / Region Phone Code"
 COUNTRY_BY_CODE = {"+1": "Canada", "+65": "Singapore", "+91": "India", "+44": "United Kingdom"}
 
 
 def page_value(label: str, value, labels_on_page: list[str]):
     """What to put in a Workday field for an answer: the phone number without its country
     code where the page asks for the code separately."""
-    if re.search(r"phone number", label, re.I) and any(re.search(r"country phone code", x, re.I) for x in labels_on_page):
+    if re.search(r"phone number", label, re.I) and any(PHONE_CODE.search(x) for x in labels_on_page):
         return phone_parts(str(value))[1] or value
     return value
 
@@ -286,9 +287,12 @@ def experience_answer(f: Field, ctx: dict, had: dict, suffix: str, now):
     """My Experience. Work history and education come from the CV source and answer bank,
     block by block in the CV's order (Workday's own reading of the CV mixes sections
     together); anything else keeps what Workday filled in."""
-    from .answers import BANK, CV, SKIP, Answer, Missing, _bank
+    from .answers import BANK, CV, FILE_SRC, SKIP, Answer, Missing, _bank
     if f.kind == FILE:
-        return None             # the CV: the bank's rule
+        # the CV ("Upload a file (5MB max)" on a site without an Autofill with Resume page)
+        if re.search(r"cover", f.label, re.I):
+            return None         # the bank's rule
+        return Answer(ctx["cv"], FILE_SRC) if ctx.get("cv") else None
     name, i = _field_id(f)
     keep = Answer(now, "page", note="as Workday filled it in from your CV") if now not in (None, "", []) else None
     jobs = list((ctx.get("source") or {}).get("experience") or [])
@@ -357,7 +361,7 @@ def workday_answer(f: Field, ctx: dict):
     if re.search(r"phone device type", label, re.I):
         v = option(r"mobile|cell", r"personal.*primary", r"personal", r"home") if f.options else "Mobile"
         return Answer(v, BANK, note="Workday's phone type") if v else None
-    if re.search(r"country phone code", label, re.I):
+    if PHONE_CODE.search(label):
         phones = _bank(ctx["bank"], "phone") or {}
         number = phones.get(ctx.get("market")) or phones.get("default") or ""
         country = COUNTRY_BY_CODE.get(phone_parts(number)[0])
@@ -369,7 +373,7 @@ def workday_answer(f: Field, ctx: dict):
         return Answer(middle, BANK) if middle else Answer("", BANK, note=CLEAR_NOTE)
     if re.search(r"^local (given|family|first|last)", label, re.I):
         return Answer("", SKIP)
-    if re.fullmatch(r"\s*country(\s*/\s*territory)?\s*", label, re.I) and f.description.lower().startswith("my information"):
+    if re.fullmatch(r"\s*country(\s*/\s*(territory|region))?\s*", label, re.I) and f.description.lower().startswith("my information"):
         country = _by_market(_bank(ctx["bank"], "location", "country"), ctx.get("market", ""))
         return Answer(country, BANK) if country else None
     if re.search(r"how did you (hear|find)", label, re.I) and f.options:
@@ -381,8 +385,15 @@ def workday_answer(f: Field, ctx: dict):
         if re.search(r"career|company|website", heard, re.I):
             market = ctx.get("market", "")
             v = (option(rf"career site.*{re.escape(market)}") if market else None) or \
-                option(r"^career site", r"career|company (web)?site|corporate")
+                option(r"^career site", r"\bcareer ?site\b|\bcareers? (web ?site|page|portal)\b|company (web ?site|careers)|corporate (web ?site|careers)")
             return Answer(v, BANK, note=f"your answer bank: {heard}") if v else None
+        return None
+    if re.search(r"how did you (hear|find)", label, re.I) and not f.options:
+        # a search box (Workday's "prompt"), its list not read: search it for the bank's kind of
+        # source; the first result starting with the word is picked ("Career Site: Acme Careers")
+        heard = str(_bank(ctx["bank"], "how_heard") or "")
+        if re.search(r"career|company|website", heard, re.I):
+            return Answer("Career", BANK, review=True, note=f"your answer bank: {heard}; the site's own careers entry")
         return None
     if _PREVIOUS.search(label):
         mine = _company_words(ctx.get("company", ""))
@@ -847,7 +858,21 @@ class Workday:
             i = best_option(labels, values[0], SELECT)
             if i is None:
                 return f"option {values[0]!r} not found"
-            b.locator("input[type=radio]").nth(i).check(force=True)
+            radio = b.locator("input[type=radio]").nth(i)
+            try:
+                radio.check(force=True, timeout=3000)
+            except Exception:  # noqa: BLE001  (Workday's styled radio: the click lands elsewhere)
+                pass
+            if not radio.is_checked():
+                # click the option's own label, as a person would
+                rid = radio.get_attribute("id")
+                target = b.locator(f'label[for="{rid}"]').first if rid else None
+                if target is None or not target.count():
+                    target = b.get_by_text(labels[i], exact=True).first
+                target.click(timeout=3000)
+                self.page.wait_for_timeout(300)
+                if not radio.is_checked():
+                    return f"option {values[0]!r} didn't take"
             return ""
         if c == "checkboxes":
             labels = f.get("options") or []
@@ -1053,7 +1078,7 @@ def _cv_counts() -> tuple[int, int]:
 def _rule_answers(fields: list[dict], p: dict) -> dict[str, object]:
     """Answers from the bank alone, for the read run (no model, nothing written)."""
     from ..cv.content import load_source
-    from .answers import Answer, answer_by_rule, load_bank
+    from .answers import Answer, answer_by_rule, load_bank, meant_for_ai
     from .packet import bank_path, learned_path
     try:
         source = load_source(config.CV_SOURCE_PATH)
@@ -1077,6 +1102,8 @@ def _rule_answers(fields: list[dict], p: dict) -> dict[str, object]:
             continue            # already there
         if CONSENT.search(f.get("label") or ""):
             continue            # you agree to a company's terms on the packet, not on a read
+        if meant_for_ai(f.get("label") or ""):
+            continue            # a trap for AI tools: never answered
         if isinstance(a, Answer) and a.value not in (None, "", []):
             out[f["key"]] = a.value
         elif isinstance(a, Answer) and a.note == CLEAR_NOTE and f.get("value"):
@@ -1142,8 +1169,10 @@ def run_job(page, p: dict, submit: bool, mode: str, shots: Path, log=print, keep
         res.status = STOPPED
         return res
 
+    from .answers import meant_for_ai
     packet_fields = {f["key"]: f for f in p.get("fields") or []}
-    answers = {k: runner.wanted_value(f) for k, f in packet_fields.items() if runner.wanted_value(f) is not None}
+    answers = {k: runner.wanted_value(f) for k, f in packet_fields.items()
+               if runner.wanted_value(f) is not None and not meant_for_ai(f.get("label", ""), f.get("description", ""))}
     answers.update({k: "" for k, f in packet_fields.items() if (f.get("answer") or {}).get("note") == CLEAR_NOTE})
     if mode == "read":
         answers = {}            # filled per page from the bank, below
