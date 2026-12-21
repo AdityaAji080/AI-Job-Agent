@@ -503,7 +503,7 @@ ERRORS_JS = r"""
   const els = Array.from(document.querySelectorAll('[data-automation-id*="error" i], [role=alert]'))
     .filter(e => vis(e) && !e.closest('[data-automation-id=inputAlert], [data-automation-id=alertHeading]'));
   const texts = els.map(e => (e.innerText || '').replace(/\s+/g, ' ').trim())
-    .filter(t => t && !/^alert\b/i.test(t) && !/^errors? found$/i.test(t) && !/successfully uploaded|upload (complete|successful)/i.test(t));
+    .filter(t => t && !/^alerts?\b/i.test(t) && !/^errors? found$/i.test(t) && !/successfully uploaded|upload (complete|successful)/i.test(t));
   // the innermost wording of each message, once
   return Array.from(new Set(texts)).filter(t => !texts.some(o => o !== t && t.includes(o)));
 }
@@ -1026,6 +1026,7 @@ class Workday:
         if self.disabled(btn):
             return ["the Continue button stayed greyed out"]
         self.click(btn)
+        again, clicked = False, time.time()
         deadline = time.time() + 20
         while time.time() < deadline:
             self.page.wait_for_timeout(700)
@@ -1035,7 +1036,25 @@ class Workday:
             errs = self.errors()
             if errs:
                 return errs
+            if not again and time.time() - clicked > 3 and self.alerts_shown() and self.step() == before:
+                # "Alerts Found" (a name with several capitals, say) only warns: Workday moves
+                # on when Next is pressed a second time, as a person would after checking
+                btn = self.next_button()
+                if btn is not None and not self.disabled(btn):
+                    again = True
+                    self.click(btn)
+                    deadline = time.time() + 20
         return self.errors() or ["the page didn't move on after Next"]
+
+    def alerts_shown(self) -> bool:
+        """Workday's "Alerts Found" box (warnings, not errors) is on the page."""
+        try:
+            return bool(self.page.evaluate(
+                "() => Array.from(document.querySelectorAll('[data-automation-id=alertHeading], [data-automation-id*=error i], [role=alert]'))"
+                ".some(e => (e.offsetWidth || e.offsetHeight) && (e.dataset.automationId === 'alertHeading'"
+                " || /^alerts? found/i.test((e.innerText || '').trim())))"))
+        except Exception:  # noqa: BLE001
+            return False
 
     def at_review(self) -> bool:
         return bool(REVIEW_STEP.match(self.step()))
