@@ -832,7 +832,10 @@ def run_one(browser_page, p: dict, submit: bool, shots: Path, wait_for_you: int 
         return res
     page.set_default_timeout(10000)     # a field that won't take an answer costs 10 s, not 30
     form = Page(page, p.get("portal", ""))
-    fields = [f for f in p.get("fields") or [] if wanted_value(f) is not None]
+    from .answers import meant_for_ai
+    # a question planted for AI tools is never filled, whatever the packet says
+    fields = [f for f in p.get("fields") or []
+              if wanted_value(f) is not None and not meant_for_ai(f.get("label", ""), f.get("help", "") or f.get("description", ""))]
     for f in fields:
         value = wanted_value(f)
         try:

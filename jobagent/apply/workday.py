@@ -1078,7 +1078,7 @@ def _cv_counts() -> tuple[int, int]:
 def _rule_answers(fields: list[dict], p: dict) -> dict[str, object]:
     """Answers from the bank alone, for the read run (no model, nothing written)."""
     from ..cv.content import load_source
-    from .answers import Answer, answer_by_rule, load_bank
+    from .answers import Answer, answer_by_rule, load_bank, meant_for_ai
     from .packet import bank_path, learned_path
     try:
         source = load_source(config.CV_SOURCE_PATH)
@@ -1102,6 +1102,8 @@ def _rule_answers(fields: list[dict], p: dict) -> dict[str, object]:
             continue            # already there
         if CONSENT.search(f.get("label") or ""):
             continue            # you agree to a company's terms on the packet, not on a read
+        if meant_for_ai(f.get("label") or ""):
+            continue            # a trap for AI tools: never answered
         if isinstance(a, Answer) and a.value not in (None, "", []):
             out[f["key"]] = a.value
         elif isinstance(a, Answer) and a.note == CLEAR_NOTE and f.get("value"):
@@ -1167,8 +1169,10 @@ def run_job(page, p: dict, submit: bool, mode: str, shots: Path, log=print, keep
         res.status = STOPPED
         return res
 
+    from .answers import meant_for_ai
     packet_fields = {f["key"]: f for f in p.get("fields") or []}
-    answers = {k: runner.wanted_value(f) for k, f in packet_fields.items() if runner.wanted_value(f) is not None}
+    answers = {k: runner.wanted_value(f) for k, f in packet_fields.items()
+               if runner.wanted_value(f) is not None and not meant_for_ai(f.get("label", ""), f.get("description", ""))}
     answers.update({k: "" for k, f in packet_fields.items() if (f.get("answer") or {}).get("note") == CLEAR_NOTE})
     if mode == "read":
         answers = {}            # filled per page from the bank, below

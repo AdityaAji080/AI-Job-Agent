@@ -22,7 +22,7 @@ from .. import config, postings, store, tracker
 from ..ats.base import make_client
 from ..registry import Registry
 from . import draft, workday
-from .answers import SKIP, Answer, Missing, answer_by_rule, is_salary, load_bank
+from .answers import AI_TRAP_NOTE, SKIP, Answer, Missing, answer_by_rule, is_salary, load_bank, meant_for_ai
 from .forms import Field, Form, FormError, locate, read_form
 
 REVIEW, NEEDS_YOU, BY_HAND = "review", "needs_you", "by_hand"
@@ -155,6 +155,10 @@ def answer_form(form: Form, job: dict, source: dict, bank: dict, client=None) ->
     had = workday.prefilled(tracker.job_id(job["url"])) if wd else {}
     ctx["had"] = had
     for f in form.fields:
+        if meant_for_ai(f.label, f.description):
+            # a trap for AI tools: no rule, page value or model answers it
+            answers[f.key] = (None, AI_TRAP_NOTE) if f.required else Answer("", SKIP, note=AI_TRAP_NOTE)
+            continue
         a = (workday.workday_answer(f, ctx) if wd else None) or answer_by_rule(f, ctx)
         if wd and (a is None or isinstance(a, Missing)) and f.key in had:
             # what Workday itself filled in from your CV or account (your work history)
