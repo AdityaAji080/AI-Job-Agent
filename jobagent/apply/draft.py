@@ -21,7 +21,8 @@ from .forms import BOOLEAN, MULTI, SELECT, TEXT, Field
 
 MODEL = llm.REVIEW_MODEL
 MAX_TOKENS = 6000
-ANSWER_WORDS = 150
+ANSWER_WORDS = 100
+WHY_WORDS = 70       # "Why this company / role?"
 
 SCHEMA = llm._obj({"answers": {"type": "array", "items": llm._obj({
     "key": llm._STR,
@@ -45,9 +46,18 @@ multi-select, list the chosen options in `choices`.
 - Yes/no questions about legal status, sponsorship, background, convictions or contracts: \
 answer only if the answer bank states it; otherwise leave it empty.
 - Free-text questions ("Why this company?", "Tell us about a project"): first person, plain, \
-specific to this job, at most {words} words unless the question asks for less; a question \
-of type "text" (a one-line box) takes at most 250 characters. Use the CV \
-source's own facts and numbers only.
+at most {words} words ({why} for "why this company / role" questions) unless the question asks \
+for less; a question of type "text" (a one-line box) takes at most 250 characters. Use the CV \
+source's own facts and numbers only. Write them the way the candidate would, briefly:
+  - Answer the question in the first sentence, then back it with one concrete example. One \
+example done well beats a list of achievements; never recite the CV.
+  - Make it about this job: name what the posting asks for that the example shows. A "why us" \
+answer names something specific from the posting, not praise any company would get.
+  - Write fresh sentences; don't paste CV bullets. Within one form, use a different example \
+for each question where the CV allows, and never repeat a sentence or the same figures.
+  - No filler or stock phrases: no "I am passionate about", "I am excited", "I would love", \
+"thrilled", "leverage", "synergy", "fast-paced", "cutting-edge", "in today's world", "I believe \
+I would be a great fit". No em dashes, no lists, no closing summary sentence.
 - Salary expectation: when the posting states a range, give a figure inside it, near the \
 middle; otherwise a reasonable figure for this role, level and city in the local currency \
 and period the question implies. Mark it grounded_in "estimate" and say the basis in `note`.
@@ -86,7 +96,7 @@ def _field_block(f: Field, base: str = "") -> dict:
 
 
 def request(source: dict, bank: dict, posting: dict, fields: list[Field], bases: dict | None = None) -> dict:
-    system = SYSTEM.format(words=ANSWER_WORDS, source=llm.source_text(source),
+    system = SYSTEM.format(words=ANSWER_WORDS, why=WHY_WORDS, source=llm.source_text(source),
                            bank=yaml.safe_dump(_bank_for_model(bank), sort_keys=False, allow_unicode=True))
     user = (llm._posting_block(posting) + "\n\n<questions>\n"
             + json.dumps([_field_block(f, (bases or {}).get(f.key, "")) for f in fields], indent=1, ensure_ascii=False)
