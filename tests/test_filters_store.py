@@ -257,3 +257,14 @@ def test_market_still_comes_before_freshness(tmp_path, monkeypatch):
 ])
 def test_same_employer(a, b, same):
     assert store.same_employer(a, b) is same
+
+
+def test_senior_reason(monkeypatch):
+    from jobagent import config, filters
+    monkeypatch.setattr(config, "SENIOR_MIN_YEARS", 5)
+    assert filters.senior_reason("Sr. Data Engineer") == "senior title (Sr)"
+    assert filters.senior_reason("Lead Algorithm Engineer – Search").startswith("senior title")
+    assert filters.senior_reason("ML Engineer", "5–10 yrs") == "asks for 5–10 yrs"
+    assert filters.senior_reason("ML Engineer", "3+ yrs") == ""
+    assert filters.senior_reason("Leadership Programme Engineer") == ""
+    assert filters.senior_reason("Software Engineer") == ""

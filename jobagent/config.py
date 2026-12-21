@@ -61,6 +61,12 @@ COMPANY_COOLDOWN_DAYS = int(os.environ.get("COMPANY_COOLDOWN_DAYS", "14"))
 LARGE_EMPLOYER_POSTINGS = int(os.environ.get("LARGE_EMPLOYER_POSTINGS", "150"))
 CROWDED_APPLICANTS = int(os.environ.get("CROWDED_APPLICANTS", "100"))
 MAX_CROWDED_PER_RUN = int(os.environ.get("MAX_CROWDED_PER_RUN", "2"))
+# Senior postings: a Senior/Sr/Staff/Lead/Principal title, or a stated requirement of
+# SENIOR_MIN_YEARS years or more. They rank after the others in their group and only
+# MAX_SENIOR_PER_RUN are recorded per run, so most slots go to roles that reply more often.
+# Set MAX_SENIOR_PER_RUN to MAX_NEW_JOBS or more to turn the cap off.
+MAX_SENIOR_PER_RUN = int(os.environ.get("MAX_SENIOR_PER_RUN", "2"))
+SENIOR_MIN_YEARS = int(os.environ.get("SENIOR_MIN_YEARS", "5"))
 # Cover letters: "when_required" (the default) writes one only where the posting requires
 # one; "when_asked" also where it invites one (optional, or apply by email to a named
 # person); "unless_declined" for every job unless the posting asks not to send one.

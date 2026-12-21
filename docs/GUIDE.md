@@ -133,7 +133,9 @@ Personal files live in a **separate private repository**, so this one can be pub
    - Optional variables `MAX_BUDGET_USD` (default 2.00), `MAX_NEW_JOBS` (default 6),
      `MAX_PER_COMPANY` (default 1), `COMPANY_COOLDOWN_DAYS`
      (default 14), `LARGE_EMPLOYER_POSTINGS` (default 150), `CROWDED_APPLICANTS` (default
-     100), `MAX_CROWDED_PER_RUN` (default 2), `COVER_LETTERS` (default `when_required`;
+     100), `MAX_CROWDED_PER_RUN` (default 2), `MAX_SENIOR_PER_RUN` (default 2: roles with a
+     Senior/Staff/Lead/Principal title, or asking for `SENIOR_MIN_YEARS` (default 5) years
+     or more, recorded per run), `COVER_LETTERS` (default `when_required`;
      or `when_asked`, `unless_declined`), `MARKET_RELEASE_AFTER` (default 15: candidates
      judged in a market before its unfilled share goes to the others), `DISCOVERY_RESERVE`
      (default 0.3: share of the budget kept for a second, discovery-only session that
@@ -445,6 +447,18 @@ page as an app from the Claude desktop app on that PC: its *Apply now* button ru
 (*Test run* sends nothing). `setup-windows.ps1 ... -Schedule` adds a daily scheduled task
 instead, if you'd rather it ran by itself. Actions → *Dry-run the application runner* checks forms from GitHub without
 sending anything (results go to the data repo only).
+
+## What gets replies
+
+`python -m jobagent.outcomes` (or Actions → *Weekly outcome report*, Mondays 08:00 IST)
+writes `data/reports/outcomes-<date>.md` and `outcomes-latest.md` in the data repo. It
+counts every application marked applied, in the tracker and the archive, by market,
+seniority (the same test as `MAX_SENIOR_PER_RUN`), role type, how old the posting was when
+recorded, cover letter, and whether the runner sent it or you did. Reply rate is replies
+out of replies plus applications that stayed silent past the tracker's 30-day wait, so a
+batch still waiting doesn't drag it down. Groups well above or below the overall rate are
+listed first. Use it to set `MARKET_SHARES`, `MAX_SENIOR_PER_RUN` and the criteria. The
+report names no employers, and nothing from it is printed to the public Actions log.
 
 ## Measuring CV quality against cost
 

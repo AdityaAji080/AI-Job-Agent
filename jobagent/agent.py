@@ -54,6 +54,7 @@ class Run:
         self.history = store.employer_history()
         self._history_cache: dict[str, str] = {}
         self.recorded_crowded = 0
+        self.recorded_senior = 0
         # company name -> open roles on the company's own board, from the registry's last check.
         self.board_sizes: dict[str, int] = {}
         for e in registry.entries.values():
@@ -123,6 +124,7 @@ class Run:
         # an earlier MyCareersFuture ad from the same employer crowded.
         for c in self.pool.values():
             c.crowded = self.crowd(c.company, c.applicants)
+            c.senior = filters.senior_reason(c.title, filters.experience_range(c.experience_hints))
 
     def open_candidates(self, market: str = "") -> list[Candidate]:
         return rank([c for c in self.pool.values() if c.id not in self.decided
@@ -276,6 +278,7 @@ def build_tools(run: Run):
         batch_ids = {j.get("candidate_id") for j in args.get("jobs") or []}
 
         crowded_used = run.recorded_crowded
+        senior_used = run.recorded_senior
 
         def judged(market: str) -> int:
             return run.skipped[market] + run.recorded_by_market[market]
@@ -283,14 +286,15 @@ def build_tools(run: Run):
         def still_waiting(market: str) -> bool:
             """The market has had less than a fair look (MARKET_RELEASE_AFTER judged) and has
             open candidates this run could still record: not in this call, not from a
-            company that has used up its slots, and not crowded once crowded ones are
-            used up (those wait for a later run)."""
+            company that has used up its slots, and not crowded or senior once those are
+            used up (they wait for a later run)."""
             if judged(market) >= config.MARKET_RELEASE_AFTER:
                 return False
             return any(c2.id not in batch_ids
                        and sum(n for k, n in company_used.items()
                                if store.same_employer(k, c2.company)) < config.MAX_PER_COMPANY
                        and not (c2.crowded and crowded_used >= config.MAX_CROWDED_PER_RUN)
+                       and not (c2.senior and senior_used >= config.MAX_SENIOR_PER_RUN)
                        for c2 in run.open_candidates(market))
         jobs, refused, no_text = [], [], []
         for job in args.get("jobs") or []:
@@ -370,6 +374,14 @@ def build_tools(run: Run):
                                           f"{config.MAX_CROWDED_PER_RUN}. Leave it undecided and "
                                           "look for a less contested employer"})
                 continue
+            senior = filters.senior_reason(job.get("role", ""), job.get("experience", "")) \
+                or (c.senior if c else "")
+            if senior and senior_used >= config.MAX_SENIOR_PER_RUN:
+                refused.append({"role": job.get("role"),
+                                "reason": f"senior role ({senior}), and this run already has "
+                                          f"{config.MAX_SENIOR_PER_RUN}. Leave it undecided and "
+                                          "prefer a role at an earlier career stage"})
+                continue
             if sum(n for k, n in company_used.items()
                    if store.same_employer(k, company)) >= config.MAX_PER_COMPANY:
                 refused.append({"role": job.get("role"),
@@ -381,6 +393,9 @@ def build_tools(run: Run):
             if crowded:
                 crowded_used += 1
             job["_crowded"] = bool(crowded)
+            if senior:
+                senior_used += 1
+            job["_senior"] = bool(senior)
             company_used[company] += 1
             market_used[job["market"]] += 1
             job["_company"] = company
@@ -406,6 +421,7 @@ def build_tools(run: Run):
                 run.recorded_by_market[job["market"]] += 1
                 run.recorded_by_company[job["_company"]] += 1
                 run.recorded_crowded += job["_crowded"]
+                run.recorded_senior += job["_senior"]
                 if job["_board"]:
                     run.registry.record_recorded(job["_board"])
         run.recorded += result["added"]
@@ -541,6 +557,10 @@ def harvest_summary(run: Run) -> str:
     if crowded:
         lines.append(f"- Crowded candidates (large employers or many applicants): {crowded}; "
                      f"at most {config.MAX_CROWDED_PER_RUN} can be recorded this run.")
+    senior = sum(1 for c in run.open_candidates() if c.senior)
+    if senior:
+        lines.append(f"- Senior candidates (senior title or {config.SENIOR_MIN_YEARS}+ years asked): "
+                     f"{senior}; at most {config.MAX_SENIOR_PER_RUN} can be recorded this run.")
     if run.retired:
         lines.append(f"- Boards retired (over {config.BOARD_RETIRE_AFTER} candidates, none ever recorded; "
                      "re-enable in boards.csv): " + ", ".join(run.retired) + ". Their candidates are "

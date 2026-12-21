@@ -30,6 +30,8 @@ def setup_run(tmp_path, monkeypatch, n=3):
     monkeypatch.setattr(config, "MAX_PER_COMPANY", 3)
     monkeypatch.setattr(config, "COMPANY_COOLDOWN_DAYS", 14)
     monkeypatch.setattr(config, "MAX_CROWDED_PER_RUN", 2)
+    monkeypatch.setattr(config, "MAX_SENIOR_PER_RUN", 2)
+    monkeypatch.setattr(config, "SENIOR_MIN_YEARS", 5)
     monkeypatch.setattr(config, "LARGE_EMPLOYER_POSTINGS", 150)
     monkeypatch.setattr(config, "CROWDED_APPLICANTS", 100)
     board = Board("lever", "acme", "Acme")
@@ -282,6 +284,27 @@ def test_crowded_postings_rank_last_and_are_capped(tmp_path, monkeypatch):
     assert res["added"] == 3  # SmallCo plus two crowded
     assert sum("crowded posting" in r["reason"] for r in res["rejected"]) == 2
     assert run.recorded_crowded == 2
+
+
+def test_senior_postings_rank_last_and_are_capped(tmp_path, monkeypatch):
+    run, tools = setup_run(tmp_path, monkeypatch, n=0)
+    monkeypatch.setattr(config, "MAX_NEW_JOBS", 10)
+    monkeypatch.setattr(config, "MAX_SENIOR_PER_RUN", 1)
+    _board_pool(run, Board("lever", "a"), [("A", "Senior ML Engineer", "Singapore")])
+    _board_pool(run, Board("lever", "b"), [("B", "Staff Software Engineer", "Singapore")])
+    _board_pool(run, Board("lever", "c"), [("C", "ML Engineer", "Singapore")])
+    order = run.open_candidates("Singapore")
+    assert order[0].company == "C" and not order[0].senior
+    assert order[1].summary()["senior"].startswith("senior title")
+    assert "Senior candidates" in agent.harvest_summary(run)
+    res = call(tools, "add_jobs", {"jobs": [{"candidate_id": c.id, "why": "x"} for c in order]})
+    assert res["added"] == 2 and run.recorded_senior == 1
+    assert ["senior role" in r["reason"] for r in res["rejected"]] == [True]
+    # A job outside the pool is judged by its title and the experience passed in.
+    res = call(tools, "add_jobs", {"jobs": [{"company": "D", "role": "AI Engineer", "location": "Singapore",
+                                             "url": "https://d.com/1", "posted": TODAY,
+                                             "experience": "6+ yrs", "why": "x"}]})
+    assert res["added"] == 0 and "asks for 6+ yrs" in res["rejected"][0]["reason"]
 
 
 def test_a_mcf_ad_from_a_large_employer_counts_as_crowded(tmp_path, monkeypatch):
