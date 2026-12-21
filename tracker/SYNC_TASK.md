@@ -40,7 +40,7 @@ C. Employer replies in Gmail (skip this part if no Gmail tools are available)
 7b. `python -m jobagent.tracker silent` marks applications with no reply 30 days after they were archived as `no_response`, which counts as a rejection (run it after step 7, so a reply found today wins). Add the number it changed to the commit message.
 
 D. Push
-8. If /home/claude/data/data changed: commit with message "Tracker sync: N marks, R reviews, M email outcomes, K no response, V verify links" and push with `git -c push.negotiate=true push origin HEAD:main`. If the push is rejected (the tailoring workflow also commits to main): `git fetch --depth=50 origin main && git reset --hard origin/main`, re-run the step 3, step 3b, step 7 and step 7b commands, commit and push again. Never merge the CSVs by hand.
+8. If /home/claude/data/data changed: commit with message "Tracker sync: N marks, R reviews, M email outcomes, K no response, V verify links" and push with `git -c push.negotiate=true push origin HEAD:main`. If the push is rejected (the tailoring workflow also commits to main): `git fetch --depth=50 origin main && git reset --hard origin/main`, re-run the step 3, step 3b, step 7, step 7a and step 7b commands, commit and push again. Never merge the CSVs by hand.
 
 E. Page data
 9. `python -m jobagent.tracker snapshot /tmp/snap.json`; it prints the hash. db_get "snapshots/<hash>"; if missing, db_write set "snapshots/<hash>" with the full JSON object from /tmp/snap.json as data, unchanged. Then db_list "snapshots" and delete all but the newest two by synced_at (ifVersion from the listing).
