@@ -22,7 +22,7 @@ A. Repos
 B. Marks from the page -> jobs.csv
 2. db_list collection "marks" (limit 1000). Write a JSON list of their data objects to /tmp/marks.json ([] if none). Keep each doc's version for step 10.
 3. `python -m jobagent.tracker apply /tmp/marks.json` (writes applied yes/no into data/jobs.csv). Count changed rows as PUSHED.
-3b. Application reviews: db_list collection "approvals" (limit 500). Write a JSON list of their data objects to /tmp/approvals.json ([] if none) and keep each doc's version. If the list is not empty, run `python -m jobagent.tracker approvals /tmp/approvals.json` (writes your approvals, edited answers and by-hand choices into data/packets/). Count its "applied" entries as REVIEWED and note its "stale" entries (reviewed on an older packet; they are dropped and the packet shows again on the page).
+3b. Application reviews: db_list collection "approvals" (limit 500). Write a JSON list of their data objects to /tmp/approvals.json ([] if none) and keep each doc's version. If the list is not empty, run `python -m jobagent.tracker approvals /tmp/approvals.json` (writes your approvals, edited answers and by-hand choices into data/packets/). Count its "applied" entries as REVIEWED, and its "already" entries as applied earlier by Apply now on the PC (not stale, nothing for you to redo). Note its "stale" entries (reviewed on an older packet; they are dropped and the packet shows again on the page).
 
 C. Employer replies in Gmail (skip this part if no Gmail tools are available)
 4. db_get "meta/sync"; AFTER = its field gmail_after (YYYY/MM/DD), or the date one week ago if missing.

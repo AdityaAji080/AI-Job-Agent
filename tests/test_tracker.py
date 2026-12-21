@@ -242,3 +242,30 @@ def test_review_survives_a_rebuild(tmp_path, monkeypatch):
     out = tracker.apply_approvals([{"id": "x2", "decision": "approve", "answers": {},
                                     "packet_hash": tracker._packet_hash(seen)}])
     assert out["stale"] and not out["applied"]
+
+
+def test_review_already_applied_on_the_pc_is_not_stale(tmp_path, monkeypatch):
+    """Apply now hands the page's reviews to the PC, which applies them (and may send the
+    application) before the next sync: that sync reports them as already applied."""
+    import json as _json
+
+    from jobagent import tracker
+    d = tmp_path / "packets"
+    d.mkdir()
+    monkeypatch.setattr(tracker, "_packets_dir", lambda: d)
+    monkeypatch.setattr(tracker, "_learned_path", lambda: tmp_path / "learned.json")
+    page = {"id": "x1", "status": "review", "fields": []}
+    review = {"id": "x1", "decision": "approve", "answers": {}, "packet_hash": tracker._packet_hash(page),
+              "at": "2026-12-21T09:41:33.317Z"}
+    (d / "x1.json").write_text(_json.dumps(page))
+    assert tracker.apply_approvals([review])["applied"]          # on the PC
+    out = tracker.apply_approvals([review])                      # the sync afterwards
+    assert out["stale"] == [] and out["already"][0]["id"] == "x1" and out["done"] == ["x1"]
+    sent = {**_json.loads((d / "x1.json").read_text()), "status": "submitted"}
+    (d / "x1.json").write_text(_json.dumps(sent))
+    assert tracker.apply_approvals([review])["already"]           # sent meanwhile: still not stale
+    hand = {"id": "x2", "status": "review", "fields": []}
+    (d / "x2.json").write_text(_json.dumps(hand))
+    choice = {"id": "x2", "decision": "by_hand", "packet_hash": tracker._packet_hash(hand), "at": "2026-12-21T10:00:00Z"}
+    tracker.apply_approvals([choice])
+    assert tracker.apply_approvals([choice])["already"]

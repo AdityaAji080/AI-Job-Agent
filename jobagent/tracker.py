@@ -198,6 +198,19 @@ def packets_for_page() -> list[dict]:
     return out
 
 
+def _applied_before(a: dict, p: dict) -> bool:
+    """This very review is already in the packet (Apply now hands the page's reviews to the
+    PC, which applies them before the next sync sees them)."""
+    at = a.get("at")
+    if not at:
+        return False
+    if a.get("decision") == "approve":
+        return p.get("approved_at") == at
+    if a.get("decision") == "by_hand":
+        return p.get("status") == "by_hand" and p.get("decided_at") == at
+    return False
+
+
 def apply_approvals(approvals: list[dict]) -> dict:
     """Write the page's decisions into the packets.
 
@@ -205,9 +218,10 @@ def apply_approvals(approvals: list[dict]) -> dict:
     "approved" when every required question has an answer, else it stays "needs_you".
     by_hand: the packet is set aside for you to apply yourself.
     An approval made on an older version of a packet (rebuilt since) is not applied.
-    Returns {"applied": [...], "stale": [...], "done": [ids to delete from the page db]}.
+    A review Apply now already applied on your PC is listed under "already", not "stale".
+    Returns {"applied": [...], "already": [...], "stale": [...], "done": [ids to delete from the page db]}.
     """
-    applied, stale, done = [], [], []
+    applied, stale, done, already = [], [], [], []
     learned = _load_learned()
     for a in approvals:
         jid = a["id"]
@@ -215,6 +229,10 @@ def apply_approvals(approvals: list[dict]) -> dict:
         p = _load_packet(jid)
         if p is None:
             stale.append({"id": jid, "why": "no packet"})
+            continue
+        if _applied_before(a, p):
+            # Apply now on your PC took this review with it and applied it there already
+            already.append({"id": jid, "company": p.get("company", ""), "status": p.get("status", "")})
             continue
         if p.get("status") == "submitted":
             stale.append({"id": jid, "company": p.get("company", ""), "why": "already sent"})
@@ -234,6 +252,7 @@ def apply_approvals(approvals: list[dict]) -> dict:
         when = a.get("at") or datetime.now(timezone.utc).isoformat(timespec="seconds")
         if decision == "by_hand":
             p["status"] = "by_hand"
+            p["decided_at"] = when
             p["problems"] = [*(p.get("problems") or []), "you chose to apply by hand"]
         elif decision == "approve":
             edits = a.get("answers") or {}
@@ -260,7 +279,7 @@ def apply_approvals(approvals: list[dict]) -> dict:
         applied.append({"id": jid, "company": p.get("company", ""), "status": p["status"]})
     if learned:
         _learned_path().write_text(json.dumps(learned, indent=1, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
-    return {"applied": applied, "stale": stale, "done": done}
+    return {"applied": applied, "already": already, "stale": stale, "done": done}
 
 
 # Answers you give on the page are kept for the same question on later forms, except
