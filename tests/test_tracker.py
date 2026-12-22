@@ -269,3 +269,16 @@ def test_review_already_applied_on_the_pc_is_not_stale(tmp_path, monkeypatch):
     choice = {"id": "x2", "decision": "by_hand", "packet_hash": tracker._packet_hash(hand), "at": "2026-12-21T10:00:00Z"}
     tracker.apply_approvals([choice])
     assert tracker.apply_approvals([choice])["already"]
+
+
+def test_verify_links_command_reads_entries_without_an_id(data, capsys):
+    """The sync task writes [{"url", "date"}...]: no id, unlike marks and outcomes."""
+    from datetime import datetime, timezone
+    site = "acme.wd3.myworkdayjobs.com"
+    link = f"https://{site}/External/activate/abc123/?redirect=%2Fen-US%2FExternal"
+    (data / "data" / "workday_accounts.json").write_text(json.dumps({site: {"verified": False}}))
+    src = data / "verify.json"
+    src.write_text(json.dumps([{"url": link, "date": datetime.now(timezone.utc).isoformat()}]))
+    tracker.main(["verify-links", str(src)])
+    assert json.loads(capsys.readouterr().out) == {"added": [site], "ignored": 0}
+    assert json.loads(tracker.verify_links_path().read_text())[site]["url"] == link
