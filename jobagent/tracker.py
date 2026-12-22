@@ -79,10 +79,11 @@ def _write(path: Path, fields: list[str], rows: list[dict]) -> None:
     path.write_text(buf.getvalue(), encoding="utf-8", newline="")
 
 
-def _load(path: str) -> list[dict]:
+def _load(path: str, key: str = "id") -> list[dict]:
+    """The file's entries that have `key` (verify links have a url, everything else an id)."""
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
-    return [d for d in data if isinstance(d, dict) and d.get("id")]
+    return [d for d in data if isinstance(d, dict) and d.get(key)]
 
 
 def apply_marks(marks: list[dict]) -> list[dict]:
@@ -495,7 +496,7 @@ def main(argv: list[str] | None = None) -> None:
     elif cmd == "approvals":
         print(json.dumps(apply_approvals(_load(arg)), ensure_ascii=False, indent=1))
     elif cmd == "verify-links":
-        print(json.dumps(add_verify_links(_load(arg)), ensure_ascii=False))
+        print(json.dumps(add_verify_links(_load(arg, "url")), ensure_ascii=False))
     elif cmd == "silent":
         days = int(arg) if arg else SILENT_DAYS
         print(json.dumps({"changed": mark_silent(days)}, ensure_ascii=False, indent=1))
