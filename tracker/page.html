@@ -62,6 +62,7 @@ button,input,select{font:inherit;color:inherit}
     <div id="syncInfo">Waiting for data…</div>
     <div class="sync">
       <button class="btn pri" id="syncBtn" type="button" disabled>Sync with GitHub</button>
+      <button class="btn" id="mailBtn" type="button" hidden>Check Gmail</button>
       <span id="pend"></span>
     </div>
     <div id="syncMsg" style="margin-top:8px"></div>
@@ -147,7 +148,7 @@ button,input,select{font:inherit;color:inherit}
   </div>
   <div class="list" id="list"><div class="empty">Loading jobs…</div></div>
   <nav class="pager" id="pager" aria-label="Pages"></nav>
-  <p class="note">Marks save here at once and reach <code>jobs.csv</code> at the next sync. In the desktop app, Sync goes straight to GitHub; Gmail is checked by the scheduled syncs. The next search run archives them, as before; archived applications stay in the Applied tab.</p>
+  <p class="note">Marks save here at once and reach <code>jobs.csv</code> at the next sync. In the desktop app, Sync goes straight to GitHub; Check Gmail looks for employer replies through Claude, as the scheduled syncs do. The next search run archives them, as before; archived applications stay in the Applied tab.</p>
 </section>
 </main>
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
@@ -442,13 +443,18 @@ let syncWatch = null;
 // scheduled task, which also reads Gmail. The button uses the first, and the second elsewhere
 // or after the first has failed.
 let direct = null, viaClaude = null, syncing = false, directFailed = false;
-const syncReady = () => { $("syncBtn").disabled = syncing || !(direct || viaClaude); };
-$("syncBtn").addEventListener("click", async () => {
+const syncReady = () => {
+  $("syncBtn").disabled = syncing || !(direct || viaClaude);
+  $("mailBtn").hidden = !(direct && viaClaude); $("mailBtn").disabled = syncing;   // elsewhere, Sync does both
+};
+async function startSync(how){
   if(syncing) return;
   syncing = true; syncReady();
-  try{ await (direct && !(directFailed && viaClaude) ? direct() : viaClaude()); }
+  try{ await how(); }
   finally{ syncing = false; syncReady(); }
-});
+}
+$("syncBtn").addEventListener("click", () => startSync(direct && !(directFailed && viaClaude) ? direct : viaClaude));
+$("mailBtn").addEventListener("click", () => startSync(viaClaude));
 async function wire(triggerId){
   const mcp = await claude.use("mcp");
   if(!mcp){ if(!direct) $("syncBtn").title = "Not available in this view"; return; }

@@ -352,7 +352,8 @@ tailored CV and the fit notes, so you can work through them without pulling the 
   page's desktop app on a PC with the runner installed, it syncs straight with GitHub
   (`runner/sync-tracker.ps1`, `jobagent/page_sync.py`): marks, reviews, jobs and packets,
   without a Claude task. Elsewhere, or if that fails, it starts the task at once. Gmail
-  (replies, verify links, outreach drafts) and `no_response` stay with the scheduled task.
+  (replies, verify links, outreach drafts) and `no_response` stay with the scheduled task,
+  which **Check Gmail** starts at once.
 
 It needs a Claude plan with artifacts and scheduled tasks; the search and the CVs don't.
 To set it up, ask Claude, in a session that can reach both repos:
