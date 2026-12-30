@@ -18,11 +18,11 @@ import re
 from datetime import date
 from pathlib import Path
 
-from . import config, store
+from . import config, scorer, store
 from .harvest import freshness
 
 POOL_COLUMNS = ["key", "company", "title", "market", "location", "posted", "age_days", "source",
-                "position", "fit", "fit_terms", "freshness", "crowded", "senior", "new_employer",
+                "position", "fit", "fit_terms", "model_score", "freshness", "crowded", "senior", "new_employer",
                 "has_text", "looked_at", "decision", "url", "version"]
 MUST_HAVE_COLUMNS = ["date", "company", "role", "market", "missing", "quote", "quote_in_posting",
                      "source", "url", "version"]
@@ -70,6 +70,7 @@ def save_pool(run, today: date | None = None) -> Path:
     decisions = {s["key"]: s.get("decision", "") for s in store.read_seen()}
     place = {cid: n for n, cid in enumerate(run.opening, start=1)}
     v = version()
+    scores = scorer.read_scores()  # empty unless pool scoring is on
     rows = []
     for c in sorted(run.pool.values(), key=lambda c: (place.get(c.id, 10**6), c.id)):
         key = store.job_key(c.url)
@@ -77,7 +78,8 @@ def save_pool(run, today: date | None = None) -> Path:
             "key": key, "company": c.company, "title": c.title, "market": c.market,
             "location": c.location[:120], "posted": c.posted or c.posted_note, "age_days": c.age_days,
             "source": c.board_key.split(":", 1)[0], "position": place.get(c.id, "found during the run"),
-            "fit": c.fit, "fit_terms": "; ".join(c.fit_terms), "freshness": _FRESHNESS[freshness(c)],
+            "fit": c.fit, "fit_terms": "; ".join(c.fit_terms),
+            "model_score": scores.get(key, {}).get("score", ""), "freshness": _FRESHNESS[freshness(c)],
             "crowded": c.crowded, "senior": c.senior, "new_employer": "yes" if c.new_employer else "",
             "has_text": "yes" if c.description else "", "looked_at":
             "read" if c.id in run.read else "listed" if c.id in run.listed else "",

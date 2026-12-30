@@ -20,7 +20,7 @@ from datetime import date
 from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ProcessError, ResultMessage,
                               TextBlock, create_sdk_mcp_server, query, tool)
 
-from . import archive, config, filters, poollog, postings, store
+from . import archive, config, filters, poollog, postings, scorer, store
 from .ats import detect_board, unsupported_system
 from .ats import mycareersfuture as mcf
 from .ats.base import make_client
@@ -819,6 +819,7 @@ async def main() -> int:
 
     registry.save()  # keep board health even if the model step fails
     run.opening = [c.id for c in run.open_candidates()]
+    scorer.daily("submit", run.open_candidates())
     poollog.save_title_drops(run.board_results)
     poollog.save_pool(run)
     log_run(run, [], "", unfinished="judging")
@@ -868,6 +869,7 @@ async def main() -> int:
     finally:
         registry.save()
         log_run(run, results, final_text)
+        scorer.daily("collect")
         poollog.save_pool(run)
     return 0
 
