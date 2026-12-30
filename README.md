@@ -161,6 +161,7 @@ jobagent/
   apply/          application packets, the answer bank, and the runner (workday.py
                   is experimental)
   tracker.py      the tracker page's sync: marks, approvals and replies
+  scorer.py       scores every posting beside the current order (experimental)
   poollog.py      each run's candidates and must-have skips, saved for checking the choices
   outcomes.py     which applications move forward, by market, seniority and more
   outreach.py     people to contact for each new job, with a drafted note (never sent)
