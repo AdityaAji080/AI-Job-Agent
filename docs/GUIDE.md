@@ -444,7 +444,9 @@ hand. On Windows, `runner/setup-windows.ps1 -DataRepo you/your-data` installs it
 pushes the results to your data repo. To start it from the tracker page instead, install the
 page as an app from the Claude desktop app on that PC: its *Apply now* button runs
 `run-applications.ps1 -Submit`, taking along approvals made on the page since the last sync
-(*Test run* sends nothing). `setup-windows.ps1 ... -Schedule` adds a daily scheduled task
+(*Test run* sends nothing). *Skip sites that need a sign-in*, above the
+buttons, leaves Workday out of runs started there and shows its jobs as yours to apply by
+hand; switch it off again and they rejoin the queue. `setup-windows.ps1 ... -Schedule` adds a daily scheduled task
 instead, if you'd rather it ran by itself. Actions → *Dry-run the application runner* checks forms from GitHub without
 sending anything (results go to the data repo only).
 
