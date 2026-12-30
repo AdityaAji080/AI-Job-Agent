@@ -95,6 +95,7 @@ button,input,select{font:inherit;color:inherit}
 .co span{font-weight:500;color:var(--mute)}
 .meta{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:var(--mute)}
 .meta .mk{background:var(--chip);color:var(--ink);border-radius:6px;padding:0 7px;font-weight:600}
+.meta .si{background:#f5c400;color:#111}
 .meta .new{color:var(--red);font-weight:600}
 .why{font-size:14.5px;margin:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
 .why.open{display:block}
@@ -193,6 +194,13 @@ function stage(j){
   if(toRead(p)) return "read";
   return "hand";
 }
+// Whether applying needs an account sign-in: said on every sign-in job, and on each job ready to send.
+function signInNote(j){
+  const p = packets[j.id];
+  if(!p || j.archived || state(j).eff) return "";
+  if(SIGN_IN.includes(p.portal)) return `<span class="mk si">needs sign-in</span>`;
+  return stage(j) === "ready" ? `<span class="mk">no sign-in</span>` : "";
+}
 const PAGE = 20; let pageNo = 0;
 function pager(total){
   const pages = Math.max(1, Math.ceil(total / PAGE));
@@ -202,11 +210,11 @@ function pager(total){
   return [pageNo*PAGE, pageNo*PAGE + PAGE];
 }
 function readyCount(){
-  const ready = Object.values(packets).filter(p => p.status === "approved" && auto(p)).length
-    + Object.values(approvals).filter(a => a && a.decision === "approve" && auto(packets[a.id]) && packets[a.id].status !== "approved").length;
+  const going = Object.values(packets).filter(p => auto(p) && (p.status === "approved" || (approvals[p.id] && approvals[p.id].decision === "approve")));
+  const ready = going.length, signIn = going.filter(p => SIGN_IN.includes(p.portal)).length;
   const read = Object.values(packets).filter(toRead).length;
   const hand = Object.values(packets).filter(p => p.status !== "submitted" && (skipped(p) || (p.status === "by_hand" && !toRead(p)) || (p.status === "approved" && !auto(p)))).length;
-  $("runCount").innerHTML = `<b>${ready}</b> ready to send` + (read ? ` · ${read} Workday to read` : "") + (hand ? ` · ${hand} to apply by hand` : "");
+  $("runCount").innerHTML = `<b>${ready}</b> ready to send` + (ready ? ` (${signIn || "none"} need${signIn===1?"s":""} a sign-in)` : "") + (read ? ` · ${read} Workday to read` : "") + (hand ? ` · ${hand} to apply by hand` : "");
 }
 function skipInfo(){
   const n = jobs.filter(j => !state(j).eff && packets[j.id] && SIGN_IN.includes(packets[j.id].portal)).length;
@@ -254,7 +262,7 @@ function render(){
       : `<button class="btn" data-a="no" data-id="${esc(j.id)}" ${b?"disabled":""}>Skip</button><button class="btn yes" data-a="yes" data-id="${esc(j.id)}" ${b?"disabled":""}>Applied</button>`;
     return `<article class="job ${s.eff}">
       <div class="top"><div class="co">${esc(j.company)} <span>· ${esc(j.role)}</span></div>${tag}${pkTag}</div>
-      <div class="meta"><span class="mk">${esc(j.market||"Unknown")}</span><span>${esc(j.location)}</span>${j.exp?`<span>${esc(j.exp)}</span>`:""}${j.pay?`<span>${esc(j.pay)}</span>`:""}${j.posted?`<span>posted ${esc(ago(j.posted))}</span>`:""}<span class="${fresh?"new":""}">added ${esc(ago(j.date_added))}</span>${j.archived?`<span>archived ${esc(ago(j.archived))}</span>`:""}${j.deadline?`<span>${esc(j.deadline)}</span>`:""}</div>
+      <div class="meta"><span class="mk">${esc(j.market||"Unknown")}</span>${signInNote(j)}<span>${esc(j.location)}</span>${j.exp?`<span>${esc(j.exp)}</span>`:""}${j.pay?`<span>${esc(j.pay)}</span>`:""}${j.posted?`<span>posted ${esc(ago(j.posted))}</span>`:""}<span class="${fresh?"new":""}">added ${esc(ago(j.date_added))}</span>${j.archived?`<span>archived ${esc(ago(j.archived))}</span>`:""}${j.deadline?`<span>${esc(j.deadline)}</span>`:""}</div>
       ${j.why?`<p class="why" title="Show all">${esc(j.why)}</p>`:""}
       <div class="acts">
         ${safe(j.url)?`<a class="btn" href="${safe(j.url)}" target="_blank" rel="noopener">Posting ↗</a>`:""}
