@@ -66,6 +66,7 @@ button,input,select{font:inherit;color:inherit}
       <span id="pend"></span>
     </div>
     <div id="syncMsg" style="margin-top:8px"></div>
+    <div id="syncNote" style="margin-top:8px"></div>
   </section>
   <section class="box" id="runBox">
     <div><b>Send applications</b></div>
@@ -444,6 +445,7 @@ let syncWatch = null;
 // or after the first has failed.
 let direct = null, viaClaude = null, syncing = false, directFailed = false;
 const syncReady = () => {
+  $("syncBtn").textContent = viaClaude && !direct ? "Sync through Claude" : "Sync with GitHub";
   $("syncBtn").disabled = syncing || !(direct || viaClaude);
   $("mailBtn").hidden = !(direct && viaClaude); $("mailBtn").disabled = syncing;   // elsewhere, Sync does both
 };
@@ -486,7 +488,7 @@ async function applySync(out, sent){
   const clear = async (name, ids, live) => { for(const id of ids) if(sent[name][id] && live()[id] && live()[id].at === sent[name][id]) await db.collection(name).doc(id).delete(); };
   await clear("approvals", out.approvals_done, () => approvals);
   await clear("marks", out.marks_stale, () => marks);
-  const old = (await snaps.get()).docs.sort((a,b) => String(b.data().synced_at).localeCompare(String(a.data().synced_at))).slice(2);
+  const old = [...(await snaps.get()).docs].sort((a,b) => String(b.data().synced_at).localeCompare(String(a.data().synced_at))).slice(2);
   for(const d of old) if(d.id !== out.snapshot.hash) await snaps.doc(d.id).delete();
   const m = await db.doc("meta/sync").get();
   await db.doc("meta/sync").set({...(m.exists ? m.data() : {}), at: new Date().toISOString(), pushed: out.pushed, jobs: out.snapshot.count});
@@ -503,6 +505,7 @@ async function applySync(out, sent){
     try{ st = desktop && desktop.install ? await desktop.install.state() : "unavailable"; }catch(e){}
     const open = st === "installed" && desktop.install.open;
     if(st === "available" || open){
+      $("syncNote").textContent = `This view can't reach your PC, so syncing here goes through Claude. ${open ? "Open" : "Install"} the desktop app (below) to sync straight with GitHub.`;
       say("Applications are sent from the tracker's desktop app on your PC, which runs the applier there.");
       const b = button(open ? "Open the desktop app" : "Install as app", true, async () => {
         b.disabled = true;
@@ -564,8 +567,7 @@ async function applySync(out, sent){
         const status = await ps(`if(-not (Test-Path ${q(sync)})){ git -C ${q(code)} fetch --quiet origin main; git -C ${q(code)} checkout --quiet -B main origin/main }; `
           + `if(-not (Test-Path ${q(sync)})){ exit 3 }; & ${q(sync)} -In ${q(inFile)} -Out ${q(outFile)}; exit $LASTEXITCODE`, t => { said = (said + t).slice(-2000); });
         if(status === 2){ msg("The applier is still running on this PC. Sync again when it has finished."); return; }
-        if(status === 3 && viaClaude) return await viaClaude();
-        if(status === 3) throw new Error("this PC doesn't have the sync script yet");
+        if(status === 3) throw new Error("this PC couldn't get the sync script from GitHub");
         const out = await desktop.fs.readFile(outFile, "utf8").then(JSON.parse).catch(() => null);
         if(!out || out.error || !out.snapshot) throw new Error(out && out.error || said.trim().split("\n").pop() || `exit code ${status}`);
         msg("Updating this page…");
@@ -620,13 +622,23 @@ async function applySync(out, sent){
     button("Change permissions", false, () => desktop.permissions.manage().catch(() => {}));
     return;
   }
-  say("To send applications, this app needs permission to run the applier on this PC.");
-  const ask = button("Allow", true, async () => {
+  say("To send applications or sync straight with GitHub, this app needs permission to run programs on this PC. It asks again after the page is updated.");
+  const allow = async () => {
     ask.disabled = true;
-    try{ const r = await desktop.permissions.request(["full-access"]); if(r["full-access"] === "granted") return ready(); say("Not allowed, so the applier can't run from here."); }
+    try{ const r = await desktop.permissions.request(["full-access"]); if(r["full-access"] === "granted") return await ready(); say("Not allowed, so nothing can run on this PC from here."); }
     catch(e){ say("Couldn't ask: " + (e && e.message || e)); }
     ask.disabled = false;
-  });
+  };
+  const ask = button("Allow", true, allow);
+  // Sync asks too, instead of quietly going through Claude because nobody has pressed Allow yet.
+  const askFirst = direct = async () => {
+    $("syncMsg").textContent = "Allow this app to run programs on this PC, to sync straight with GitHub…";
+    await allow();
+    if(direct !== askFirst) return direct();
+    directFailed = true;
+    $("syncMsg").textContent = "Not synced: this app isn't allowed to run programs on this PC." + (viaClaude ? " Press Sync again to do it through Claude." : "");
+  };
+  syncReady();
 })();
 }
 </script>
