@@ -122,7 +122,8 @@ def test_jobs_marked_no_leave_the_tracker_and_their_cvs_are_deleted(data):
     rows = {r["url"]: r for r in store.read_declined()}
     assert set(rows) == {declined, untailored} and rows[declined]["archived"] == "2026-10-27"
     assert rows[declined]["cv"] == "" and rows[declined]["cover_letter"] == ""
-    assert not folder.parent.exists() and postings.load(declined) is None
+    assert not folder.parent.exists()
+    assert postings.load(declined)["text"]  # what was turned down is kept, for comparing
     assert [r["url"] for r in store.read_archived()] == [applied]  # applied.csv holds only applied
     # Still counts as tracked: never recorded again, nor a repost under a new URL.
     again = store.append_jobs([{"company": "Acme", "role": "Engineer 1", "url": declined,

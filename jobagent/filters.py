@@ -48,10 +48,16 @@ def _names_place_in(country: str, loc: str) -> bool:
     return False
 
 
+_COSTA_RICA = re.compile(r"costa rica", re.I)
+_SAN_JOSE = re.compile(r"san jos[eé]", re.I)
+
+
 def market_of(location: str, remote: bool | None = None) -> str:
     """The person's highest-priority market a location string mentions, "Other" for a
     place outside their markets, else "Remote (unspecified)" or "Unknown"."""
     loc = location or ""
+    if _COSTA_RICA.search(loc):  # its San Jose is not the one in California
+        loc = _SAN_JOSE.sub("", loc)
     for name in _OURS:
         if _names_place_in(name, loc):
             return name
@@ -66,6 +72,8 @@ def market_of(location: str, remote: bool | None = None) -> str:
     bare = _BY_CODE.get(loc.strip().lower())  # "DE", "NL"
     if bare:
         return _ours(bare)
+    if config.OTHER_PLACES.search(loc):
+        return "Other"
     is_remote = bool(remote or config.REMOTE.search(loc))
     regions = [countries for rx, countries in config.REGIONS if rx.search(loc)]
     if regions and not any(m in config.MARKET_TIERS for countries in regions for m in countries):
@@ -76,6 +84,16 @@ def market_of(location: str, remote: bool | None = None) -> str:
 def market_rank(market: str) -> int:
     """Priority tier; markets with equal shares rank equally."""
     return config.MARKET_TIERS.get(market, max(config.MARKET_TIERS.values()) + 1)
+
+
+def title_drop(title: str) -> str:
+    """The word that rules out a title naming a technical role, or "" if it stays or never
+    named one. For checking what the title filter throws away."""
+    t = title or ""
+    if title_ok(t) or not config.TITLE_INCLUDE.search(t):
+        return ""
+    m = config.TITLE_EXCLUDE.search(t) or config.TITLE_EXCLUDE_UNLESS_ENGINEERING.search(t)
+    return m.group(0).lower() if m else ""
 
 
 def title_ok(title: str) -> bool:

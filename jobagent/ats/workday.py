@@ -14,6 +14,8 @@ from .. import config
 from .base import Board, BoardError, Posting, html_to_text, iso_date, request_json, today
 
 NAME = "workday"
+# Searches that may fail, with nothing found yet, before a board counts as down.
+GIVE_UP_AFTER = 3
 _LOCALE = re.compile(r"^[a-z]{2}(-[A-Z]{2})?$")
 
 
@@ -94,15 +96,15 @@ async def fetch(client, board: Board) -> list[Posting]:
     host, tenant, site = _split(board.slug)
     endpoint = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
     found: dict[str, Posting] = {}
-    errors = 0
+    errors, last = 0, ""
     for term in config.WORKDAY_SEARCH_TERMS:
         offset = 0
         while offset < config.WORKDAY_MAX_PER_TERM:
             try:
                 data = await request_json(client, "POST", endpoint, json={
                     "appliedFacets": {}, "limit": 20, "offset": offset, "searchText": term})
-            except BoardError:
-                errors += 1
+            except BoardError as exc:
+                errors, last = errors + 1, str(exc)
                 break
             batch = parse(data, board)
             for p in batch:
@@ -110,8 +112,12 @@ async def fetch(client, board: Board) -> list[Posting]:
             offset += 20
             if len(batch) < 20 or offset >= int(data.get("total") or 0):
                 break
+        if errors >= GIVE_UP_AFTER and not found:
+            # Each failed search costs up to three timeouts; a dead board would hold a slot
+            # for minutes before the rest of its searches failed too.
+            raise BoardError(f"Workday searches failed at {host}/{site}: {last}")
     if errors == len(config.WORKDAY_SEARCH_TERMS):
-        raise BoardError(f"every Workday search failed at {endpoint}")
+        raise BoardError(f"Workday searches failed at {host}/{site}: {last}")
     return list(found.values())
 
 

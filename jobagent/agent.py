@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import csv
 import json
 import os
 import sys
+import time
 from collections import Counter
 from dataclasses import replace
 from datetime import date
@@ -18,7 +20,7 @@ from datetime import date
 from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ProcessError, ResultMessage,
                               TextBlock, create_sdk_mcp_server, query, tool)
 
-from . import archive, config, filters, postings, store
+from . import archive, config, filters, poollog, postings, store
 from .ats import detect_board, unsupported_system
 from .ats import mycareersfuture as mcf
 from .ats.base import make_client
@@ -42,10 +44,19 @@ class Run:
         self.recorded_by_company = Counter()
         self.by_role: dict[str, str] = {}
         self.registered: list[str] = []
+        self.back: list[str] = []  # disabled boards that answered again this run
         self.retired: list[str] = []  # boards disabled this run for never paying off
         self.board_results: list[BoardResult] = []
+        self.outages: set[str] = set()  # job systems most of whose boards failed at once
         self.probed = 0
         self.scanned = 0  # careers pages opened by scan_careers_pages
+        self.started = time.monotonic()
+        self.session_ends = config.MAX_RUN_MINUTES  # minutes into the run
+        self.logged = False  # runs.csv has this run's row
+        self.pool_path = None  # where this run's pool is saved, once it is
+        self.listed: set[str] = set()  # candidates the agent has been shown
+        self.read: set[str] = set()  # and those whose full posting it opened
+        self.opening: list[str] = []  # candidate ids in the order the agent was first offered them
         self.harvest_text = ""  # snapshot of the harvest, taken before the model starts
         # Companies recorded recently are held back so others get the slots.
         self.cooling = store.recently_recorded(config.COMPANY_COOLDOWN_DAYS)
@@ -60,6 +71,27 @@ class Run:
         for e in registry.entries.values():
             if e.ats != "mycareersfuture":
                 self._note_size(e.company, int(e.postings or 0))
+
+    def minutes(self) -> float:
+        """Minutes since the run began."""
+        return (time.monotonic() - self.started) / 60
+
+    def minutes_left(self) -> float:
+        return config.MAX_RUN_MINUTES - self.minutes()
+
+    def wrapping_up(self) -> bool:
+        """Close enough to the end of this session's time that no more searching should start."""
+        return self.session_ends - self.minutes() < WRAP_UP_MINUTES
+
+    def _outages(self, results: list[BoardResult]) -> set[str]:
+        """Job systems more than half of whose working boards failed in this batch."""
+        tried, failed = Counter(), Counter()
+        for r in results:
+            e = self.registry.entries.get(r.board.key)
+            if e and e.enabled == "yes":  # boards being retried are expected to fail
+                tried[r.board.ats] += 1
+                failed[r.board.ats] += not r.ok
+        return {a for a, n in tried.items() if n >= config.OUTAGE_MIN_BOARDS and failed[a] * 2 > n}
 
     def _note_size(self, company: str, postings: int) -> None:
         if store.company_key(company):
@@ -96,10 +128,13 @@ class Run:
                 for c in r.candidates[:1]:
                     self._note_size(c.company, r.postings)
                 self._note_size(r.board.company, r.postings)
+        outages = self._outages(results)
+        self.outages |= outages
         for r in results:
             self.board_results.append(r)
             self.registry.record_check(r.board.key, ok=r.ok, status=r.error,
-                                       postings=r.postings, candidates=len(r.candidates))
+                                       postings=r.postings, candidates=len(r.candidates),
+                                       outage=r.board.ats in outages)
             if r.ok and self.registry.retire_if_unproductive(
                     r.board.key, recorded_elsewhere=bool(self.last_recorded(r.board.company))):
                 self.retired.append(r.board.company or r.board.slug)
@@ -133,6 +168,11 @@ class Run:
     def market_counts(self) -> Counter:
         return Counter(c.market for c in self.open_candidates())
 
+
+# Before the time limit, minutes in which the search tools only ask for the summary.
+WRAP_UP_MINUTES = 5
+TIME_UP = ("This run is almost out of time, so no more searching. Record or skip what you have "
+           "already read, then write the summary and stop.")
 
 # Shorter than this is a summary or a fragment, not a posting a CV can be tailored from.
 MIN_POSTING_TEXT = 300
@@ -225,12 +265,19 @@ ADD_JOBS_SCHEMA = {
     "required": ["jobs"],
 }
 
+MISSING_QUOTE = ("Only for a missing must-have: the posting's own words that require it, copied "
+                 "exactly, at most one sentence")
+
 SKIP_SCHEMA = {
     "type": "object",
     "properties": {"items": {"type": "array", "items": {
         "type": "object",
         "properties": {"candidate_id": {"type": "string"},
-                       "reason": {"type": "string", "description": "Which skip-list criterion, briefly"}},
+                       "reason": {"type": "string", "description": "Which skip-list criterion, briefly"},
+                       "missing_must_haves": {"type": "array", "items": {"type": "string"},
+                                              "description": "Only when skipping for a missing "
+                                                             "must-have: each one, e.g. ['Go']"},
+                       "requirement_quote": {"type": "string", "description": MISSING_QUOTE}},
         "required": ["candidate_id", "reason"],
     }}},
     "required": ["items"],
@@ -248,10 +295,13 @@ def build_tools(run: Run):
               "limit": {"type": "integer", "default": 15}},
            "required": ["market"]})
     async def get_candidates(args):
+        if run.wrapping_up():
+            return text_result(TIME_UP)
         items = run.open_candidates(args["market"])
         if args.get("source"):
             items = [c for c in items if c.board_key.startswith(args["source"].lower() + ":")]
         off, lim = int(args.get("offset") or 0), min(int(args.get("limit") or 15), 30)
+        run.listed.update(c.id for c in items[off: off + lim])
         return text_result({"market": args["market"], "total_open": len(items), "offset": off,
                             "candidates": [c.summary() for c in items[off: off + lim]],
                             "other_markets_open": dict(run.market_counts())})
@@ -263,6 +313,7 @@ def build_tools(run: Run):
         c = run.pool.get(args["candidate_id"])
         if not c:
             return text_result("No such candidate id.")
+        run.read.add(c.id)
         return text_result({"id": c.id, "company": c.company, "title": c.title,
                             "location": c.location, "posted": c.posted or c.posted_note,
                             "compensation": c.compensation, "url": c.url, "apply_url": c.apply_url,
@@ -343,9 +394,13 @@ def build_tools(run: Run):
                     continue
                 missing = [str(m).strip() for m in missing if str(m).strip()]
                 if missing:
+                    poollog.log_must_have(url=job["url"], company=job["company"], role=job["role"],
+                                          market=job["market"], missing=missing, source="add_jobs",
+                                          text=c.description if c else given_text)
                     refused.append({"role": job.get("role"), "reason":
                                     f"missing must-haves: {', '.join(missing)}. Skip it with the reason "
-                                    f"'missing must-have: {', '.join(missing)}'"})
+                                    f"'missing must-have: {', '.join(missing)}', and pass "
+                                    "`missing_must_haves` and `requirement_quote`"})
                     continue
             if mcf.is_listing(job["url"]):
                 refused.append({"role": job.get("role"), "reason": mcf.NOT_A_ROUTE})
@@ -442,6 +497,8 @@ def build_tools(run: Run):
                 if job["_board"]:
                     run.registry.record_recorded(job["_board"])
         run.recorded += result["added"]
+        if result["added"]:
+            run.registry.save()
         result["rejected"] = result["rejected"] + refused
         if no_text:
             result["note"] = (f"No posting_text for: {', '.join(no_text)}. The CV step will try to "
@@ -466,6 +523,11 @@ def build_tools(run: Run):
             run.skipped[c.market] += 1
             rows.append({"url": c.url, "decision": "skipped", "reason": item.get("reason", ""),
                          "company": c.company, "role": c.title})
+            missing = [str(m).strip() for m in item.get("missing_must_haves") or [] if str(m).strip()]
+            if missing or "must-have" in rows[-1]["reason"].lower():
+                poollog.log_must_have(url=c.url, company=c.company, role=c.title, market=c.market,
+                                      missing=missing or [rows[-1]["reason"]], source="skip_candidates",
+                                      quote=item.get("requirement_quote") or "", text=c.description)
         n = store.mark_seen(rows)
         return text_result({"skipped": n})
 
@@ -477,6 +539,8 @@ def build_tools(run: Run):
               "company": {"type": "string", "description": "Company name as you'd want it shown"}},
            "required": ["url", "company"]})
     async def register_board(args):
+        if run.wrapping_up():
+            return text_result(TIME_UP)
         url, company = args["url"], args.get("company", "")
         board = detect_board(url, company)
         if board is None:
@@ -491,6 +555,7 @@ def build_tools(run: Run):
         async with make_client() as client:
             result = await harvest_board(client, entry.board, store.known_keys(), asyncio.Semaphore(4))
         run.absorb([result])
+        run.registry.save()  # now, not at the end: a run that is killed must not lose the board
         if not result.ok:
             return text_result(f"Registered, but the board could not be read: {result.error}")
         run.registered.append(f"{entry.company} ({entry.ats})")
@@ -517,6 +582,8 @@ def build_tools(run: Run):
           {"type": "object", "properties": {"companies": {"type": "array", "items": {"type": "string"}}},
            "required": ["companies"]})
     async def find_boards(args):
+        if run.wrapping_up():
+            return text_result(TIME_UP)
         names = [n for n in (args.get("companies") or []) if n.strip()][:15]
         result = await probe(names, known_keys=set(run.registry.entries))
         run.probed += len(names)
@@ -531,6 +598,8 @@ def build_tools(run: Run):
           {"type": "object", "properties": {"urls": {"type": "array", "items": {"type": "string"}}},
            "required": ["urls"]})
     async def scan_careers_pages_tool(args):
+        if run.wrapping_up():
+            return text_result(TIME_UP)
         urls = [u.strip() for u in (args.get("urls") or []) if u and u.strip()][:15]
         result = await scan_careers_pages(urls, known_keys=set(run.registry.entries))
         run.scanned += len(urls)
@@ -584,9 +653,28 @@ def harvest_summary(run: Run) -> str:
                      "still in this run's pool.")
     for r in failed:
         lines.append(f"- Board failed: {r.board.company or r.board.slug} ({r.board.ats}): {r.error}")
+    if run.outages:
+        lines.append(f"- Most boards on {', '.join(sorted(run.outages))} failed together, so it is "
+                     "treated as an outage: no board is disabled for it.")
+    if run.back:
+        lines.append("- Boards switched back on (they answer again): " + ", ".join(run.back) + ".")
     if not run.board_results:
         lines.append("- The registry is empty, so the pool is empty: each market is discovery only.")
     return "\n".join(lines)
+
+
+def replace_last_run_row(row: dict) -> None:
+    """Rewrite the row this run already wrote with its final figures."""
+    with open(config.RUNS_CSV, newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        fields, rows = reader.fieldnames or list(row), list(reader)
+    rows[-1:] = [row]
+    tmp = config.RUNS_CSV.with_suffix(".csv.tmp")
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
+    tmp.replace(config.RUNS_CSV)
 
 
 def append_run_row(row: dict) -> None:
@@ -627,9 +715,14 @@ def append_run_row(row: dict) -> None:
     tmp.replace(path)
 
 
-def log_run(run: Run, results: list[ResultMessage], final_text: str) -> None:
-    """One runs.csv row for the whole run; cost and turns add up both sessions."""
+def log_run(run: Run, results: list[ResultMessage], final_text: str, unfinished: str = "") -> None:
+    """One runs.csv row for the whole run; cost and turns add up both sessions.
+
+    Called with `unfinished` (what is about to start) before each long step, so a run that is
+    killed still leaves its row; the next call replaces that row.
+    """
     discovery = results[1] if len(results) > 1 else None
+    ended = [r.subtype if r else "stopped" for r in results]
     results = [r for r in results if r]
     cost = sum(r.total_cost_usd or 0 for r in results)
     row = {
@@ -644,12 +737,18 @@ def log_run(run: Run, results: list[ResultMessage], final_text: str) -> None:
         "probed": run.probed,
         "cost_usd": f"{cost:.2f}" if results else "",
         "turns": sum(r.num_turns or 0 for r in results) if results else "",
-        "outcome": " + ".join(r.subtype for r in results) if results else "no result",
+        "outcome": " + ".join(ended + ([f"cut off during {unfinished}"] if unfinished else []))
+                   or "no result",
         "summary": " ".join(final_text.split())[:500],
         "discovery_cost_usd": f"{discovery.total_cost_usd or 0:.2f}" if discovery else "",
         "pages_scanned": run.scanned,
+        "minutes": f"{run.minutes():.0f}",
+        "version": poollog.version(),
     }
-    append_run_row(row)
+    (replace_last_run_row if run.logged else append_run_row)(row)
+    run.logged = True
+    if unfinished:
+        return
 
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary_path:
@@ -703,7 +802,9 @@ async def main() -> int:
 
     registry = Registry.load()
     run = Run(registry)
-    run.absorb(await harvest([e.board for e in registry.active()], store.known_keys()))
+    retried = registry.due_for_retry()
+    run.absorb(await harvest([e.board for e in registry.active() + retried], store.known_keys()))
+    run.back = sorted(e.company for e in retried if e.enabled == "yes")
     run.harvest_text = harvest_summary(run)
     print(run.harvest_text, flush=True)
 
@@ -717,6 +818,10 @@ async def main() -> int:
         return 0
 
     registry.save()  # keep board health even if the model step fails
+    run.opening = [c.id for c in run.open_candidates()]
+    poollog.save_title_drops(run.board_results)
+    poollog.save_pool(run)
+    log_run(run, [], "", unfinished="judging")
     system_prompt = build_system_prompt(
         today=date.today().isoformat(), resume=background_text(),
         criteria=config.CRITERIA_PATH.read_text(encoding="utf-8"))
@@ -741,19 +846,29 @@ async def main() -> int:
     try:
         judging_budget = config.MAX_BUDGET_USD * (1 - max(0.0, min(config.DISCOVERY_RESERVE, 0.9)))
         kickoff = KICKOFF.format(harvest_summary=run.harvest_text, start=kickoff_start())
-        text, result = await _session(kickoff, replace(options, max_budget_usd=judging_budget))
+        # When discovery has a budget it is also left enough time to be worth starting.
+        reserve = 2 * WRAP_UP_MINUTES if discovery_budget(judging_budget) >= config.DISCOVERY_MIN_USD else 0
+        run.session_ends = config.MAX_RUN_MINUTES - reserve
+        text, result = await _session(kickoff, replace(options, max_budget_usd=judging_budget),
+                                      minutes=run.minutes_left() - reserve)
+        run.session_ends = config.MAX_RUN_MINUTES
         final_text, results = text, [result]
+        registry.save()
+        poollog.save_pool(run)
         spent = (result.total_cost_usd or 0) if result else judging_budget
         left = discovery_budget(spent)
-        if left >= config.DISCOVERY_MIN_USD:
+        if left >= config.DISCOVERY_MIN_USD and not run.wrapping_up():
+            log_run(run, results, final_text, unfinished="discovery")
             print(f"\n--- Discovery session (${left:.2f}) ---", flush=True)
-            text, result = await _session(discovery_kickoff(run, left), replace(options, max_budget_usd=left))
+            text, result = await _session(discovery_kickoff(run, left), replace(options, max_budget_usd=left),
+                                          minutes=run.minutes_left())
             results.append(result)
             if text:
                 final_text = f"{final_text}\n\nDiscovery session: {text}"
     finally:
         registry.save()
         log_run(run, results, final_text)
+        poollog.save_pool(run)
     return 0
 
 
@@ -768,24 +883,30 @@ def discovery_budget(judging_spent: float) -> float:
 LIMIT_SUBTYPES = {"error_max_budget_usd", "error_max_turns"}
 
 
-async def _session(prompt: str, options: ClaudeAgentOptions) -> tuple[str, ResultMessage | None]:
+async def _session(prompt: str, options: ClaudeAgentOptions,
+                   minutes: float | None = None) -> tuple[str, ResultMessage | None]:
     """One agent session; returns its last text and its result message.
 
     Reaching the budget or turn limit is a normal end, not a failure: the CLI reports it
     as an error result and exits 1, and newer SDKs then raise ResultError. Everything the
     session recorded is already saved, so that exception is swallowed and the result kept.
+    Running past `minutes` ends the session the same way, without a result (its cost is lost).
     """
     final_text, result = "", None
     try:
-        async for msg in query(prompt=prompt, options=options):
-            if isinstance(msg, AssistantMessage):
-                for block in msg.content:
-                    if isinstance(block, TextBlock) and block.text.strip():
-                        print(block.text, flush=True)
-                        final_text = block.text
-            elif isinstance(msg, ResultMessage):
-                result = msg
-                print(f"\nCost: ${msg.total_cost_usd or 0:.2f}  Turns: {msg.num_turns}  ({msg.subtype})")
+        async with asyncio.timeout(None if minutes is None else max(1.0, minutes * 60)), \
+                contextlib.aclosing(query(prompt=prompt, options=options)) as messages:
+            async for msg in messages:
+                if isinstance(msg, AssistantMessage):
+                    for block in msg.content:
+                        if isinstance(block, TextBlock) and block.text.strip():
+                            print(block.text, flush=True)
+                            final_text = block.text
+                elif isinstance(msg, ResultMessage):
+                    result = msg
+                    print(f"\nCost: ${msg.total_cost_usd or 0:.2f}  Turns: {msg.num_turns}  ({msg.subtype})")
+    except TimeoutError:
+        print("Session stopped: the run is out of time. What it recorded is saved.", flush=True)
     except ProcessError:
         if result is None or result.subtype not in LIMIT_SUBTYPES:
             raise

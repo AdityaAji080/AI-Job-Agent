@@ -94,6 +94,8 @@ class BoardResult:
     candidates: list[Candidate] = field(default_factory=list)
     error: str = ""
     dropped: dict = field(default_factory=dict)  # reason -> count, after reading full postings
+    # Technical titles the title filter ruled out, in a market of ours: (posting, word).
+    title_drops: list = field(default_factory=list)
 
 
 def too_old(age: int | None, posted_note: str = "") -> bool:
@@ -120,6 +122,17 @@ def to_candidate(p: Posting, board: Board) -> Candidate:
         applicants=p.extra.get("applicants"), note=p.extra.get("note", ""),
         fit=fit, fit_terms=terms,
     )
+
+
+def title_drops(postings: list[Posting]) -> list[tuple[Posting, str]]:
+    """Postings in the person's markets whose title names a technical role but was ruled out,
+    with the word that did it."""
+    out = []
+    for p in postings:
+        word = filters.title_drop(p.title)
+        if word and p.url and filters.market_of(p.location, p.remote) != "Other":
+            out.append((p, word))
+    return out
 
 
 def prefilter(postings: list[Posting], known: set[str]) -> list[Posting]:
@@ -159,6 +172,11 @@ async def harvest_board(client, board: Board, known: set[str], sem: asyncio.Sema
     dropped = Counter(p.extra["drop"] for p in kept if p.extra.get("drop"))
     kept = [p for p in kept if not p.extra.get("closed") and not p.extra.get("drop")]
     candidates = [to_candidate(p, board) for p in kept]
+    # The full posting can name a place the list didn't ("2 Locations"), so check again.
+    elsewhere = sum(1 for c in candidates if c.market == "Other")
+    if elsewhere:
+        dropped["outside the markets, by the full posting"] += elsewhere
+        candidates = [c for c in candidates if c.market != "Other"]
     # The age cut-off is mechanical (the board's own posting date past MAX_POSTING_AGE_DAYS),
     # so it is applied here rather than paid for in model turns.
     stale = sum(1 for c in candidates if c.looks_stale)
@@ -166,7 +184,7 @@ async def harvest_board(client, board: Board, known: set[str], sem: asyncio.Sema
         dropped[f"stale: posted over {config.MAX_POSTING_AGE_DAYS} days ago"] += stale
         candidates = [c for c in candidates if not c.looks_stale]
     return BoardResult(board, ok=True, postings=len(postings),
-                       candidates=candidates, dropped=dict(dropped))
+                       candidates=candidates, dropped=dict(dropped), title_drops=title_drops(postings))
 
 
 async def harvest(boards: list[Board], known: set[str]) -> list[BoardResult]:

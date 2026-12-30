@@ -40,14 +40,25 @@ def test_report_groups_and_callouts(tmp_path, monkeypatch):
     (pk / f"{job_id('https://x.com/40')}.json").write_text(json.dumps({"status": "submitted"}))
 
     text = outcomes.report(tmp_path, today=date(2026, 12, 21))
-    assert text.startswith("# What gets replies (2026-12-21)")
-    # 22 applied (the unmarked tracker row is left out); 5 replied of 21 decided.
-    assert "22 applications: 5 replied (1 moved forward), 16 silent, 1 still waiting" in text
-    assert "**India** replies at 0%" in text
-    assert "**Canada** replies at" in text and "well above" in text
-    assert "| senior | 11 | 1 | 1 | 10 | 0 | 9% |" in text  # the 6+ yrs role counts as senior
-    assert "| auto-applied | 1 | 0 | 0 | 0 | 1 | – |" in text
+    assert text.startswith("# What moves forward (2026-12-21)")
+    # 22 applied (the unmarked tracker row is left out). Rejections are not a good sign.
+    assert "22 applications: 1 moved forward (assessment, interview or offer), 4 rejected, " \
+           "16 silent, 1 still waiting. Moved forward: 1 of 22 (5%)." in text
+    assert "Nothing can be said yet: 1 of 22" in text and "**Canada**" not in text
+    assert "| senior | 11 | 1 | 0 | 10 | 0 |" in text  # the 6+ yrs role counts as senior
+    assert "| auto-applied | 1 | 0 | 0 | 0 | 1 |" in text
     assert "Co1" not in text  # no employer names
+
+
+def test_groups_are_compared_once_enough_moved_forward(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "HOME", tmp_path)
+    rows = [_row(i, "Canada", "ML Engineer", "interview" if i < 8 else "rejected") for i in range(16)]
+    rows += [_row(100 + i, "India", "ML Engineer", "rejected") for i in range(24)]
+    _write(tmp_path / "data" / "archive" / "applied.csv", rows)
+    text = outcomes.report(tmp_path)
+    assert "**Canada** has 8 of 16 (50%) moved forward, against 20% overall" in text
+    # 24 rejections are 24 answers, but none is a good one.
+    assert "**India** has 0 of 24 (0%) moved forward, where the overall rate would give about 5" in text
 
 
 def test_report_with_no_applications(tmp_path, monkeypatch):

@@ -161,7 +161,8 @@ jobagent/
   apply/          application packets, the answer bank, and the runner (workday.py
                   is experimental)
   tracker.py      the tracker page's sync: marks, approvals and replies
-  outcomes.py     which applications get replies, by market, seniority and more
+  poollog.py      each run's candidates and must-have skips, saved for checking the choices
+  outcomes.py     which applications move forward, by market, seniority and more
   outreach.py     people to contact for each new job, with a drafted note (never sent)
   privacy.py      checks the repo for your own details
   config.py       settings, countries and experimental switches
@@ -169,7 +170,7 @@ jobagent/
   run.yml         the daily search, then CVs and packets
   tailor.yml      CVs on demand, or for the backlog
   packets.yml     application packets on demand
-  outcomes.yml    weekly report on which applications get replies
+  outcomes.yml    weekly report on which applications move forward
   runner-dry.yml  runner dry run in the cloud
   evaluate.yml    CV quality against cost
   ci.yml          tests on every push and pull request

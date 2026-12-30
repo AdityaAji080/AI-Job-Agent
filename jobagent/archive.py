@@ -13,7 +13,8 @@ also count for the duplicate check, so a repost under a new URL isn't recorded e
 
 Mark a job `no` instead (no, n, skip, pass ...) and it goes the same way, without the
 paperwork: the row moves to data/archive/not_applied.csv and its application folder (CV,
-letter) and saved posting are deleted. It still counts for the duplicate check.
+letter) is deleted. The saved posting stays in data/postings/, because what was turned down
+is half of what shows which jobs suit. It still counts for the duplicate check.
 
     python -m jobagent.archive      # archive now, without a search run
 """
@@ -115,8 +116,8 @@ def archive_applied(today: date | None = None) -> list[dict]:
 
 
 def archive_declined(today: date | None = None) -> list[dict]:
-    """Move every row marked applied = no to not_applied.csv and delete its CV folder and
-    saved posting. Returns the rows moved."""
+    """Move every row marked applied = no to not_applied.csv and delete its CV folder. The
+    saved posting text is kept. Returns the rows moved."""
     rows = store.read_jobs()
     done = [r for r in rows if is_declined(r)]
     if not done:
@@ -126,9 +127,6 @@ def archive_declined(today: date | None = None) -> list[dict]:
         folder = _application_folder(row)
         if folder is not None:
             shutil.rmtree(folder, ignore_errors=True)
-        saved = postings.path_for(row.get("url", "")) if row.get("url") else None
-        if saved is not None and saved.exists():
-            saved.unlink()
         for col in ("cv", "cover_letter"):  # the files are gone
             if (row.get(col) or "").startswith("applications/"):
                 row[col] = ""

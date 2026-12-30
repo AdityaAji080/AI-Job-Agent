@@ -154,7 +154,7 @@ class _Result:
 def _fake_sessions(monkeypatch, costs):
     calls = []
 
-    async def fake(prompt, options):
+    async def fake(prompt, options, minutes=None):
         calls.append((prompt, options.max_budget_usd))
         return f"summary {len(calls)}", _Result(costs[len(calls) - 1], 10)
     monkeypatch.setattr(agent, "_session", fake)
@@ -177,7 +177,7 @@ def test_budget_is_split_between_judging_and_discovery(tmp_path, monkeypatch, ju
         monkeypatch.setattr(config, attr, home / rel)
     for attr, rel in [("JOBS_CSV", "data/jobs.csv"), ("SEEN_CSV", "data/seen.csv"),
                       ("BOARDS_CSV", "data/boards.csv"), ("RUNS_CSV", "data/runs.csv"),
-                      ("CRITERIA_PATH", "profile/criteria.md"),
+                      ("POOL_DIR", "data/pool"), ("CRITERIA_PATH", "profile/criteria.md"),
                       ("CV_SOURCE_PATH", "profile/cv_source.yaml")]:
         monkeypatch.setattr(config, attr, home / rel)
     monkeypatch.setattr(config, "MAX_BUDGET_USD", 3.0)
@@ -195,7 +195,9 @@ def test_budget_is_split_between_judging_and_discovery(tmp_path, monkeypatch, ju
     assert asyncio.run(agent.main()) == 0
     assert calls[0][1] == pytest.approx(2.1)
     assert len(calls) == (2 if discovery else 1)
-    row = list(csv.DictReader(open(config.RUNS_CSV, encoding="utf-8")))[-1]
+    rows = list(csv.DictReader(open(config.RUNS_CSV, encoding="utf-8")))
+    assert len(rows) == 1  # the rows written along the way are replaced, not added to
+    row = rows[0]
     if discovery:
         assert calls[1][1] == pytest.approx(discovery)
         assert "discovery session" in calls[1][0] and "Do step B for Singapore, India and Canada" in calls[1][0]
