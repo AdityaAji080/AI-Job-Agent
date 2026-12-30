@@ -348,8 +348,11 @@ tailored CV and the fit notes, so you can work through them without pulling the 
 - **No response**: an application with no reply 30 days after it was archived gets the
   status `no_response`, counted as a rejection (`python -m jobagent.tracker silent`). A
   reply found later still replaces it.
-- An "applied today" counter (`TRACKER_DAILY_GOAL`, default 6) and a **Sync** button that
-  starts the task at once.
+- An "applied today" counter (`TRACKER_DAILY_GOAL`, default 6) and a **Sync** button. In the
+  page's desktop app on a PC with the runner installed, it syncs straight with GitHub
+  (`runner/sync-tracker.ps1`, `jobagent/page_sync.py`): marks, reviews, jobs and packets,
+  without a Claude task. Elsewhere, or if that fails, it starts the task at once. Gmail
+  (replies, verify links, outreach drafts) and `no_response` stay with the scheduled task.
 
 It needs a Claude plan with artifacts and scheduled tasks; the search and the CVs don't.
 To set it up, ask Claude, in a session that can reach both repos:
