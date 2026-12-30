@@ -137,7 +137,7 @@ Personal files live in a **separate private repository**, so this one can be pub
      Senior/Staff/Lead/Principal title, or asking for `SENIOR_MIN_YEARS` (default 5) years
      or more, recorded per run), `SKIP_MISSING_MUST_HAVES` (default 1: a job that requires a
      skill, tool, spoken language or licence your background doesn't show is skipped; 0 records
-     it with the gap named), `STRONG_FIT` (default 6: the `fit_keywords.txt` score from which
+     it with the gap named), `STRONG_FIT` (default 9: the `fit_keywords.txt` score from which
      a fresh posting is listed before weaker matches), `COVER_LETTERS` (default `when_required`;
      or `when_asked`, `unless_declined`), `MARKET_RELEASE_AFTER` (default 15: candidates
      judged in a market before its unfilled share goes to the others), `DISCOVERY_RESERVE`
@@ -145,7 +145,9 @@ Personal files live in a **separate private repository**, so this one can be pub
      starts with the markets with the fewest registered boards), `DISCOVERY_EXTRA_USD`
      (default 1.50: added to the discovery session's budget, on top of `MAX_BUDGET_USD`),
      `MAX_POSTING_AGE_DAYS` (default 15: jobs posted or reposted longer ago are never
-     recorded), `BOARD_RETIRE_AFTER` (default 300: a board is disabled after this many pool
+     recorded), `MAX_RUN_MINUTES` (default 50: the run stops itself then, before the
+     workflow's 60-minute limit), `BOARD_RETRY_DAYS` (default 7: how often a board that was
+     disabled for failing is tried again; 0 never), `BOARD_RETIRE_AFTER` (default 300: a board is disabled after this many pool
      candidates with none recorded; 0 turns it off), `JOBAGENT_MODEL` (default `sonnet`; set to
      `opus` for the larger model)
      and `MAX_TAILOR` (default 40: CVs tailored per scheduled run)
@@ -322,8 +324,9 @@ The next search run, before it searches, moves the job out of `jobs.csv`:
   disappear once a job closes, and it's what to reread before an interview.
 
 Not applying? Put `no` (or `n`, `skip`, `pass`) in the `applied` column instead. The next
-run moves the row to `data/archive/not_applied.csv` and deletes its CV, cover letter and
-saved posting.
+run moves the row to `data/archive/not_applied.csv` and deletes its CV and cover letter.
+The saved posting text stays, so the jobs you turned down can be compared with the ones you
+took.
 
 An archived job, either way, stays in `seen.csv`, so it is never recorded again, and its
 company and role count in the duplicate check, so a repost under a new URL isn't either.
@@ -474,16 +477,16 @@ Gmail draft: to the published address with your CV attached, or, for LinkedIn, w
 recipient, the profile link at the top and both versions of the note. Read, edit and send
 them yourself. Cost is roughly $0.05–0.10 per job.
 
-## What gets replies
+## What moves forward
 
 `python -m jobagent.outcomes` (or Actions → *Weekly outcome report*, Mondays 08:00 IST)
 writes `data/reports/outcomes-<date>.md` and `outcomes-latest.md` in the data repo. It
 counts every application marked applied, in the tracker and the archive, by market,
 seniority (the same test as `MAX_SENIOR_PER_RUN`), role type, how old the posting was when
-recorded, cover letter, and whether the runner sent it or you did. Reply rate is replies
-out of replies plus applications that stayed silent past the tracker's 30-day wait, so a
-batch still waiting doesn't drag it down. Groups well above or below the overall rate are
-listed first. Use it to set `MARKET_SHARES`, `MAX_SENIOR_PER_RUN` and the criteria. The
+recorded, cover letter, and whether the runner sent it or you did. Applications that moved
+forward (assessment, interview or offer) are counted apart from rejections, silence past the
+tracker's 30-day wait, and those still waiting. Groups are compared only once five have moved
+forward in all; before that, any difference is chance. After that, use it to set `MARKET_SHARES`, `MAX_SENIOR_PER_RUN` and the criteria. The
 report names no employers, and nothing from it is printed to the public Actions log.
 
 ## Measuring CV quality against cost
@@ -508,11 +511,13 @@ judge with another model.
 | --- | --- |
 | `jobs.csv` | The tracker. `status` and `applied` are yours to edit (the tracker page's sync writes employer replies into `status`: `rejected`, `assessment`, `interview`, `offer`). The agent only appends rows; CV tailoring fills in each row's `cv` and `cover_letter` columns. A job is tailored while its `status` is `new` and `applied` is blank. |
 | `seen.csv` | Every posting judged, with the decision and the reason. Delete a row to have it judged again. |
-| `boards.csv` | The registry. Set `enabled` to `no` to stop reading a board. A board that fails three runs in a row disables itself, and so does one that has fed `BOARD_RETIRE_AFTER` candidates without a job recorded. |
-| `runs.csv` | One line per run: boards read, pool size, recorded, skipped, cost. |
+| `boards.csv` | The registry. Set `enabled` to `no` to stop reading a board. A board that fails three runs in a row disables itself and is tried again every `BOARD_RETRY_DAYS`; a run where most boards on one job system fail together counts against none of them. A board that has fed `BOARD_RETIRE_AFTER` candidates without a job recorded is disabled for good. |
+| `runs.csv` | One line per run: boards read, pool size, recorded, skipped, cost, minutes, and `version`, which names the code, criteria and settings used. `outcome` says "cut off during ..." when the run was killed. |
+| `pool/` | Each run's candidates (`<date>.csv.gz`): score, list position, whether the agent looked, and what it decided. `title-drops.csv.gz` lists the technical titles the title filter ruled out in the latest run. |
+| `must_have_skips.csv` | Every job skipped for a missing must-have, with the posting's own words and whether they were found in the posting. Read a few to check the rule isn't too strict. |
 | `postings/` | The text of each recorded posting, saved when it was recorded. |
 | `applications/` | Tailored CVs and cover letters, one folder per posting. |
-| `archive/` | Jobs marked applied: `applied.csv` and one folder each with the CV, letter and posting. Jobs marked `no`: `not_applied.csv` (rows only). |
+| `archive/` | Jobs marked applied: `applied.csv` and one folder each with the CV, letter and posting. Jobs marked `no`: `not_applied.csv` (rows only; their text stays in `postings/`). |
 | `companies/` | Company research notes used by the CV reviewer, reused for 45 days. |
 | `tailor_state.json` | CV tailoring in progress between runs (normally empty). |
 

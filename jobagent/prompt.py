@@ -340,7 +340,8 @@ def market_order_text() -> str:
 MUST_HAVES = """- **Check the must-haves before recording.** Read the requirements in the full posting
   (`get_posting`) and compare each with the background. Skip the job when it requires a
   skill, tool, spoken language or licence the background doesn't show, with the reason
-  "missing must-have: <what>". `add_jobs` asks for `missing_must_haves` and refuses a job
+  "missing must-have: <what>", each one in `missing_must_haves` and the posting's own words
+  that require it in `requirement_quote`. `add_jobs` asks for `missing_must_haves` and refuses a job
   that has any; never leave one out to get a job recorded. These are not missing must-haves:
   - anything the posting calls preferred, a plus, nice to have, or asks only familiarity with;
   - an "X, Y or Z" list, or "such as" examples, when the background shows one of them or a

@@ -270,7 +270,9 @@ def test_senior_reason(monkeypatch):
     assert filters.senior_reason("Software Engineer") == ""
 
 
-def test_strong_fresh_match_ranks_before_weaker_ones_even_if_senior_or_crowded():
+def test_strong_fresh_match_ranks_before_weaker_ones_even_if_senior_or_crowded(monkeypatch):
+    from jobagent import config
+    monkeypatch.setattr(config, "STRONG_FIT", 6)
     b = Board("lever", "x", "X")
     def cand(i, days, fit, **flags):
         posted = date.fromordinal(date.today().toordinal() - days).isoformat()

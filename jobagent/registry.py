@@ -64,13 +64,34 @@ class Registry:
     def save(self) -> None:
         config.BOARDS_CSV.parent.mkdir(parents=True, exist_ok=True)
         rows = sorted(self.entries.values(), key=lambda e: (e.company.lower(), e.ats))
-        with open(config.BOARDS_CSV, "w", newline="", encoding="utf-8") as f:
+        # Saved many times during a run, which can be killed at any point: swap the file in whole.
+        tmp = config.BOARDS_CSV.with_suffix(".csv.tmp")
+        with open(tmp, "w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=COLUMNS)
             writer.writeheader()
             writer.writerows(e.__dict__ for e in rows)
+        tmp.replace(config.BOARDS_CSV)
 
     def active(self) -> list[Entry]:
         return [e for e in self.entries.values() if e.enabled == "yes"]
+
+    def due_for_retry(self, today: date | None = None) -> list[Entry]:
+        """Boards disabled for failing (not by hand, nor for never paying off) and not tried
+        for BOARD_RETRY_DAYS. Many come back: a job system blocks or slows us for a few days."""
+        if config.BOARD_RETRY_DAYS <= 0:
+            return []
+        out = []
+        for e in self.entries.values():
+            if (e.enabled == "yes" or int(e.failures or 0) < config.MAX_BOARD_FAILURES
+                    or e.last_status.startswith("retired")):
+                continue
+            try:
+                waited = ((today or date.today()) - date.fromisoformat(e.last_checked)).days
+            except ValueError:
+                waited = config.BOARD_RETRY_DAYS
+            if waited >= config.BOARD_RETRY_DAYS:
+                out.append(e)
+        return out
 
     def add(self, board: Board, company: str = "", source: str = "discovered") -> tuple[Entry, bool]:
         """Add a board if new. Returns (entry, was_new)."""
@@ -89,12 +110,19 @@ class Registry:
         return (None, False) if board is None else self.add(board, company, source)
 
     def record_check(self, key: str, *, ok: bool, status: str = "", postings: int = 0,
-                     candidates: int = 0) -> None:
+                     candidates: int = 0, outage: bool = False) -> None:
+        """Note how a board's check went. `outage`: most boards on its job system failed in
+        this run, so a failure isn't held against it, nor counted as a retry."""
         e = self.entries.get(key)
         if not e:
             return
+        if outage and not ok:
+            e.last_status = f"outage: {status}"[:200]
+            return
         e.last_checked = date.today().isoformat()
         if ok:
+            if e.enabled != "yes" and int(e.failures or 0) >= config.MAX_BOARD_FAILURES:
+                e.enabled = "yes"  # it was off for failing, and it answers again
             e.last_status, e.failures, e.postings = "ok", "0", str(postings)
             e.candidates_total = str(int(e.candidates_total or 0) + candidates)
         else:

@@ -24,6 +24,10 @@ JOBS_CSV = DATA_DIR / "jobs.csv"
 SEEN_CSV = DATA_DIR / "seen.csv"
 BOARDS_CSV = DATA_DIR / "boards.csv"
 RUNS_CSV = DATA_DIR / "runs.csv"
+# Each run's candidates with their scores and list position (see jobagent.poollog).
+POOL_DIR = DATA_DIR / "pool"
+# The requirement behind every job skipped for a missing must-have, for checking the rule.
+MUST_HAVE_CSV = DATA_DIR / "must_have_skips.csv"
 
 # --- Experimental features (see STABILITY.md) ---------------------------------
 # Off unless named, one per line, in profile/experimental.txt of your data repository,
@@ -47,6 +51,10 @@ def experimental(name: str) -> bool:
     return name.lower() in experimental_features()
 
 # --- Run limits -------------------------------------------------------------
+# Minutes a run may take, counted from its start. The workflow kills the job at 60, so this
+# leaves room for the setup before it and saving after it. Five minutes earlier the search
+# tools stop and ask the agent to write its summary; at the limit the session is ended.
+MAX_RUN_MINUTES = float(os.environ.get("MAX_RUN_MINUTES", "50"))
 MAX_NEW_JOBS = int(os.environ.get("MAX_NEW_JOBS", "6"))
 # One large board (a university, a big employer) shouldn't fill a run on its own.
 # Roles past the cap stay in the pool for later runs.
@@ -74,7 +82,7 @@ SKIP_MISSING_MUST_HAVES = os.environ.get("SKIP_MISSING_MUST_HAVES", "1").strip()
     not in ("0", "no", "false", "off")
 # A fit score (see profile/fit_keywords.txt) from which a fresh posting is a strong match,
 # listed before every weaker one, crowded and senior ones included.
-STRONG_FIT = int(os.environ.get("STRONG_FIT", "6"))
+STRONG_FIT = int(os.environ.get("STRONG_FIT", "9"))
 # Cover letters: "when_required" (the default) writes one only where the posting requires
 # one; "when_asked" also where it invites one (optional, or apply by email to a named
 # person); "unless_declined" for every job unless the posting asks not to send one.
@@ -158,8 +166,13 @@ MODEL = os.environ.get("JOBAGENT_MODEL", "sonnet")
 HTTP_TIMEOUT = 25.0
 CONCURRENCY = 8
 USER_AGENT = "job-agent/1.0 (personal job search; +https://github.com)"
-# A board that fails this many runs in a row is disabled (re-enable in boards.csv).
+# A board that fails this many runs in a row is disabled, then tried again once every
+# BOARD_RETRY_DAYS and switched back on as soon as it answers. 0 never retries.
 MAX_BOARD_FAILURES = 3
+BOARD_RETRY_DAYS = int(os.environ.get("BOARD_RETRY_DAYS", "7"))
+# When more than half of the boards on one job system fail in the same run (at least this
+# many tried), the fault is the system's or ours: no board is blamed for it.
+OUTAGE_MIN_BOARDS = 5
 # A board whose postings have reached the pool this many times in all (counted per run) with
 # none ever recorded, from an employer never recorded anywhere, is disabled: it only adds
 # crowded or ill-fitting roles. Re-enable in boards.csv; 0 turns this off.
@@ -332,6 +345,20 @@ COUNTRIES: list[tuple[str, re.Pattern]] = [
     ("Sri Lanka", re.compile(r"sri lanka|colombo", re.I)),
 ]
 COUNTRY_NAMES = [name for name, _ in COUNTRIES]
+# Places that can't be a market but do turn up on boards. Checked after everything above, so
+# they only decide locations that would otherwise be "Unknown". Names that are also a US
+# state, a person or a common word (Georgia, Jordan, Chad) are left out.
+OTHER_PLACES = re.compile(
+    r"estonia|tallinn|\btartu\b|latvia|\briga\b|lithuania|vilnius|kaunas|slovakia|bratislava|ko[sš]ice|"
+    r"slovenia|ljubljana|croatia|zagreb|bulgaria|\bsofia\b|plovdiv|\bmalta\b|valletta|cyprus|nicosia|"
+    r"limassol|luxembourg|iceland|reykjavik|albania|tirana|macedonia|skopje|bosnia|sarajevo|montenegro|"
+    r"moldova|chi[sș]in[aă]u|belarus|minsk|armenia|yerevan|tbilisi|azerbaijan|\bbaku\b|kazakhstan|almaty|"
+    r"uzbekistan|tashkent|russia|moscow|costa rica|heredia|panama|guatemala|honduras|el salvador|nicaragua|"
+    r"dominican republic|santo domingo|puerto rico|jamaica|trinidad|bolivia|ecuador|\bquito\b|uruguay|"
+    r"montevideo|paraguay|venezuela|caracas|morocco|casablanca|\brabat\b|tunisia|\btunis\b|algeria|ghana|"
+    r"\baccra\b|ethiopia|addis ababa|uganda|kampala|rwanda|kigali|tanzania|senegal|dakar|mauritius|"
+    r"bahrain|manama|kuwait|\boman\b|muscat|lebanon|beirut|iraq|baghdad|nepal|kathmandu|cambodia|"
+    r"phnom penh|myanmar|yangon|\blaos\b|brunei|mongolia|maca[uo]\b|taguig|makati", re.I)
 # Two-letter codes, for telling "Bengaluru, IN" (India) from "Dublin, CA" (California).
 ISO_CODES = {
     "Singapore": "sg", "India": "in", "Canada": "ca", "United States": "us", "United Kingdom": "gb",
