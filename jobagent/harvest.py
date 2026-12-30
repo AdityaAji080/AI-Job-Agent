@@ -210,8 +210,11 @@ def crowd_reason(postings_on_board: int | None, applicants: int | None) -> str:
 
 def rank(candidates: list[Candidate]) -> list[Candidate]:
     """Market priority first, then freshness: fresh postings, then recent, then old.
-    Within each, crowded postings (large employers, many applicants) come after the rest,
-    senior ones after the others, and within those, employers already recorded on an earlier run come after new ones.
+    Among fresh postings, strong matches to the profile (STRONG_FIT) come before the rest.
+    Within each of those groups, crowded postings (large employers, many applicants) come
+    after the rest, senior ones after the others, and within those, employers already
+    recorded on an earlier run come after new ones. The per-run caps on crowded and senior
+    postings hold wherever they are listed.
 
     Fresh postings are ordered best fit to the profile first: they are all new, and
     an early application is worth most there. Recent ones alternate between the best fit
@@ -220,7 +223,9 @@ def rank(candidates: list[Candidate]) -> list[Candidate]:
     """
     groups: dict[tuple, list[Candidate]] = {}
     for c in candidates:
-        groups.setdefault((filters.market_rank(c.market), freshness(c), bool(c.crowded),
+        tier = freshness(c)
+        weak = tier == FRESH and c.fit < config.STRONG_FIT
+        groups.setdefault((filters.market_rank(c.market), tier, weak, bool(c.crowded),
                            bool(c.senior), not c.new_employer), []).append(c)
     out: list[Candidate] = []
     for key in sorted(groups):

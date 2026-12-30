@@ -59,11 +59,11 @@ famous names every day. Two rules in `add_jobs` push the run that way:
   candidates are left out of the pool and `add_jobs` refuses it. They come back later.
 - A posting is **crowded** when its employer is large ({large_postings}+ open roles on its
   own board) or the ad already has {crowded_applicants}+ applicants. Crowded candidates
-  carry a `crowded` note and are listed after the others in their freshness group, and at
+  carry a `crowded` note and are listed after the others that fit about as well, and at
   most {max_crowded} can be recorded per run.
 - A posting is **senior** when its title says Senior, Sr, Staff, Lead or Principal, or it
   asks for {senior_years}+ years of experience. Senior roles have drawn far fewer replies
-  than the rest, so they carry a `senior` note, are listed after the others in their group,
+  than the rest, so they carry a `senior` note, are listed after the others that fit about as well,
   and at most {max_senior} can be recorded per run. Pass the stated requirement in
   `experience` so `add_jobs` can tell.
 
@@ -84,8 +84,8 @@ fit at a famous one, and say what makes the employer worth it in `why`.
 
 **A. Judge its pool.** Call `get_candidates` for the market and page through with `offset`
 until it is exhausted. Work from the top: the list is ordered by freshness first.
-Postings up to {fresh_days} days old (marked `fresh`) come first, best keyword matches to
-the profile (`matches_profile`) first among them. Then postings up to {old_days} days old,
+Postings up to {fresh_days} days old (marked `fresh`) come first, strong keyword matches to
+the profile (`matches_profile`) before all the others among them. Then postings up to {old_days} days old,
 alternating between the best matches and the freshest. Undated postings come with them: open
 the page, and record one only if it shows a date within the age limit, passing that date
 as `posted`; otherwise skip it as "no posting date".
@@ -103,7 +103,7 @@ For each candidate, decide: record it, or skip it for a reason on the skip list.
   `experience` field. A PhD is a reason only when it is a hard requirement.
 - Call `get_posting` when the summary doesn't settle it: the role shape is unclear from the
   title, the PhD wording is ambiguous, or you need detail for the `why` sentence.
-- Record with `add_jobs`, passing `candidate_id`. Skip with `skip_candidates`, giving a
+{must_haves}- Record with `add_jobs`, passing `candidate_id`. Skip with `skip_candidates`, giving a
   short reason that names the criterion.
 - Every candidate you look at ends in one of those two calls, so the next run doesn't
   judge it again. Candidates you never reach stay in the pool for next time.
@@ -207,7 +207,7 @@ individual listings.
 `why` is one sentence that ties the role to something specific in their background, not a
 restatement of the title. "Kafka event pipelines for payments, the same work as the
 settlement service at their last job" is useful. "Good match for an ML engineer" is not. Name any real uncertainty in a clause:
-a requirement the background doesn't show, unconfirmed details. Don't restate the experience
+a gap in the background, unconfirmed details. Don't restate the experience
 requirement; it has its own column.
 
 Never ask questions. Nobody is reading this run and there will be no reply. If something is
@@ -337,6 +337,19 @@ def market_order_text() -> str:
     return text
 
 
+MUST_HAVES = """- **Check the must-haves before recording.** Read the requirements in the full posting
+  (`get_posting`) and compare each with the background. Skip the job when it requires a
+  skill, tool, spoken language or licence the background doesn't show, with the reason
+  "missing must-have: <what>". `add_jobs` asks for `missing_must_haves` and refuses a job
+  that has any; never leave one out to get a job recorded. These are not missing must-haves:
+  - anything the posting calls preferred, a plus, nice to have, or asks only familiarity with;
+  - an "X, Y or Z" list, or "such as" examples, when the background shows one of them or a
+    close equivalent;
+  - years of experience, seniority, a publication record, or knowledge of the employer's industry;
+  - a requirement you can't confirm because the posting's text isn't available. Say so in `why`.
+"""
+
+
 def system_prompt(*, today: str, resume: str, criteria: str) -> str:
     targets = [m for g in config.market_groups() for m in g]
     sg = "Singapore" in config.MARKET_TIERS
@@ -354,6 +367,7 @@ def system_prompt(*, today: str, resume: str, criteria: str) -> str:
         crowded_applicants=config.CROWDED_APPLICANTS, max_crowded=config.MAX_CROWDED_PER_RUN,
         max_senior=config.MAX_SENIOR_PER_RUN, senior_years=config.SENIOR_MIN_YEARS,
         market_order=market_order_text(), targets_in_order=_and(targets) if targets else "each market",
+        must_haves=MUST_HAVES if config.SKIP_MISSING_MUST_HAVES else "",
         find_boards_aim=" and ".join(aims) or "three `find_boards` calls per market",
         mcf_intro=", plus a keyword search of MyCareersFuture, Singapore's national job portal" if sg else "",
         mcf_portal=" or the government portal" if sg else "",

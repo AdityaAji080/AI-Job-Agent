@@ -73,6 +73,8 @@ jobs:
           MAX_CROWDED_PER_RUN: ${{ vars.MAX_CROWDED_PER_RUN || '2' }}
           MAX_SENIOR_PER_RUN: ${{ vars.MAX_SENIOR_PER_RUN || '2' }}
           SENIOR_MIN_YEARS: ${{ vars.SENIOR_MIN_YEARS || '5' }}
+          SKIP_MISSING_MUST_HAVES: ${{ vars.SKIP_MISSING_MUST_HAVES || '1' }}
+          STRONG_FIT: ${{ vars.STRONG_FIT || '6' }}
           MARKET_RELEASE_AFTER: ${{ vars.MARKET_RELEASE_AFTER || '15' }}
           DISCOVERY_RESERVE: ${{ vars.DISCOVERY_RESERVE || '0.3' }}
           DISCOVERY_EXTRA_USD: ${{ vars.DISCOVERY_EXTRA_USD || '1.50' }}
