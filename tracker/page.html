@@ -488,7 +488,7 @@ async function applySync(out, sent){
   const clear = async (name, ids, live) => { for(const id of ids) if(sent[name][id] && live()[id] && live()[id].at === sent[name][id]) await db.collection(name).doc(id).delete(); };
   await clear("approvals", out.approvals_done, () => approvals);
   await clear("marks", out.marks_stale, () => marks);
-  const old = (await snaps.get()).docs.sort((a,b) => String(b.data().synced_at).localeCompare(String(a.data().synced_at))).slice(2);
+  const old = [...(await snaps.get()).docs].sort((a,b) => String(b.data().synced_at).localeCompare(String(a.data().synced_at))).slice(2);
   for(const d of old) if(d.id !== out.snapshot.hash) await snaps.doc(d.id).delete();
   const m = await db.doc("meta/sync").get();
   await db.doc("meta/sync").set({...(m.exists ? m.data() : {}), at: new Date().toISOString(), pushed: out.pushed, jobs: out.snapshot.count});
