@@ -61,12 +61,13 @@ words exactly (at most 25 words), say whether it is "must" (stated as required) 
 plus, nice to have, familiarity, or unclear), and whether the background shows it: "yes", \
 "partly" (a close equivalent, or less of it than asked) or "no". Give the evidence from the \
 background in a few words, or "none".
-2. missing_must_haves: the skills, tools, spoken languages, licences or work rights that are "must" \
-and "no". Leave out anything partly shown, and years of experience, seniority, publications and \
-industry knowledge: those lower `match` instead ("3+ years of Go" is missing as "Go" when the \
-background has no Go, and not missing when it has less than three years of it). An "X, Y or Z" list is met by any one of them. A \
-common tool that anyone with this background would pick up in days (an editor, an IDE, Git) is not \
-missing.
+2. missing_must_haves: only what rules the job out and is "no". That is a core skill, one the \
+job is mainly about, so that most of its work can't be done without it (Java in a Java developer \
+job, running Kubernetes in a platform job), or a required spoken language, licence or work right. \
+Go by the title and the duties, not by the word "required". Usually this is empty. Every other \
+required skill the background lacks (a tool, library, cloud service or method used along the way), \
+and years of experience, seniority, publications and industry knowledge, lower `match` instead: a \
+little for one, more for several. An "X, Y or Z" list is met by any one of them.
 3. want: how well the work itself fits what the person is looking for, whatever their chances.
    10 exactly the target work; 7 clearly in scope; 4 adjacent, with some of the target work in it; \
 0 a different job. Judge the duties, not the title or the employer's industry.

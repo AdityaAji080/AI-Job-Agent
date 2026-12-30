@@ -359,16 +359,21 @@ an empty slot is better. Postings older than {old_days} days come last."""
 
 
 MUST_HAVES = """- **Check the must-haves before recording.** Read the requirements in the full posting
-  (`get_posting`) and compare each with the background. Skip the job when it requires a
-  skill, tool, spoken language or licence the background doesn't show, with the reason
-  "missing must-have: <what>", each one in `missing_must_haves` and the posting's own words
-  that require it in `requirement_quote`. `add_jobs` asks for `missing_must_haves` and refuses a job
-  that has any; never leave one out to get a job recorded. These are not missing must-haves:
-  - anything the posting calls preferred, a plus, nice to have, or asks only familiarity with;
-  - an "X, Y or Z" list, or "such as" examples, when the background shows one of them or a
-    close equivalent;
-  - years of experience, seniority, a publication record, or knowledge of the employer's industry;
-  - a requirement you can't confirm because the posting's text isn't available. Say so in `why`.
+  (`get_posting`) and compare each with the background. Skip the job only when the background
+  lacks one that rules it out:
+  - a **core skill**: what the job is mainly about, so that most of its work can't be done
+    without it (Java in a Java developer job, accounting in a ledger job, running Kubernetes
+    in a platform job). Go by the title and the duties, not by the word "required";
+  - a required spoken language or licence.
+  The reason is "missing must-have: <what>", with each one in `missing_must_haves` and the
+  posting's own words that require it in `requirement_quote`. `add_jobs` asks for
+  `missing_must_haves` and refuses a job that has any; never leave one out to get a job recorded.
+  Any other required skill the background doesn't show is a gap, not a must-have: a tool, library,
+  cloud service or method used along the way (Docker, Azure, YOLO, LangChain in an AI job).
+  Record the job and name the gap in `why`. With several gaps, prefer a job with fewer.
+  Neither is a gap: anything preferred or asking only familiarity; an "X, Y or Z" list when the
+  background shows one or a close equivalent; and years of experience, seniority, publications
+  or industry knowledge. If the posting's text isn't available, say so in `why`.
 """
 
 

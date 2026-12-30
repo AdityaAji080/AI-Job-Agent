@@ -259,9 +259,10 @@ ADD_JOBS_SCHEMA = {
                                                      "or that came from the pool"},
             "why": {"type": "string", "description": "One sentence on why this fits, naming any gap"},
             "missing_must_haves": {"type": "array", "items": {"type": "string"}, "description":
-                                   "Every skill, tool, spoken language or licence the posting states "
-                                   "as required that the background doesn't show, e.g. ['Go', "
-                                   "'Kubernetes']. Read the full posting first. [] if none."},
+                                   "What rules the job out: a core skill (what the job is mainly "
+                                   "about), spoken language or licence the background doesn't show, "
+                                   "e.g. ['Java'] for a Java developer job. Other gaps go in `why`. "
+                                   "Read the full posting first. [] if none."},
             "posting_text": {"type": "string", "description":
                              "Only for a job without candidate_id (or a pool candidate that had no "
                              "description): the posting as you read it, copied rather than "
@@ -400,7 +401,8 @@ def build_tools(run: Run):
                 if not isinstance(missing, list):
                     refused.append({"role": job.get("role"), "reason":
                                     "pass `missing_must_haves`: read the posting's requirements and list "
-                                    "each required one the background doesn't show, or [] if none"})
+                                    "each core skill, language or licence the background doesn't "
+                                    "show, or [] if none"})
                     continue
                 missing = [str(m).strip() for m in missing if str(m).strip()]
                 if missing:

@@ -137,7 +137,7 @@ Personal files live in a **separate private repository**, so this one can be pub
      100), `MAX_CROWDED_PER_RUN` (default 2), `MAX_SENIOR_PER_RUN` (default 2: roles with a
      Senior/Staff/Lead/Principal title, or asking for `SENIOR_MIN_YEARS` (default 5) years
      or more, recorded per run), `SKIP_MISSING_MUST_HAVES` (default 1: a job that requires a
-     skill, tool, spoken language or licence your background doesn't show is skipped; 0 records
+     core skill, spoken language or licence your background doesn't show is skipped; 0 records
      it with the gap named), `STRONG_FIT` (default 9: the `fit_keywords.txt` score from which
      a fresh posting is listed before weaker matches), `COVER_LETTERS` (default `when_required`;
      or `when_asked`, `unless_declined`), `MARKET_RELEASE_AFTER` (default 15: candidates
