@@ -62,6 +62,7 @@ button,input,select{font:inherit;color:inherit}
     <div id="syncInfo">Waiting for data…</div>
     <div class="sync">
       <button class="btn pri" id="syncBtn" type="button" disabled>Sync with GitHub</button>
+      <button class="btn" id="mailBtn" type="button" hidden>Check Gmail</button>
       <span id="pend"></span>
     </div>
     <div id="syncMsg" style="margin-top:8px"></div>
@@ -147,7 +148,7 @@ button,input,select{font:inherit;color:inherit}
   </div>
   <div class="list" id="list"><div class="empty">Loading jobs…</div></div>
   <nav class="pager" id="pager" aria-label="Pages"></nav>
-  <p class="note">Marks save here at once and reach <code>jobs.csv</code> at the next sync. The next search run archives them, as before; archived applications stay in the Applied tab.</p>
+  <p class="note">Marks save here at once and reach <code>jobs.csv</code> at the next sync. In the desktop app, Sync goes straight to GitHub; Check Gmail looks for employer replies through Claude, as the scheduled syncs do. The next search run archives them, as before; archived applications stay in the Applied tab.</p>
 </section>
 </main>
 <script type="application/json" id="claude-artifacts-manifest">{"permissions": ["full-access"]}</script>
@@ -434,27 +435,61 @@ $("sort").addEventListener("change", () => { try{ localStorage.setItem("jt-view"
   let wired = false;
   db.doc("meta/sync").onSnapshot(s => { meta = s.exists ? s.data() : null; syncInfo(); if(syncWatch && meta && meta.at && meta.at !== syncWatch.at){ syncWatch = null; $("syncMsg").textContent = `Sync finished at ${when(meta.at)}.`; } if(!wired && meta && /^trig_\w+$/.test(meta.trigger_id || "")){ wired = true; wire(meta.trigger_id); } }, () => {});
   $("syncMsg").textContent = "To sync sooner, ask Claude to sync the job tracker.";
+  if(direct || viaClaude) $("syncMsg").textContent = "";
 })();
 
 let syncWatch = null;
+// Two ways to sync: `direct` runs on this PC, in the desktop app; `viaClaude` starts the
+// scheduled task, which also reads Gmail. The button uses the first, and the second elsewhere
+// or after the first has failed.
+let direct = null, viaClaude = null, syncing = false, directFailed = false;
+const syncReady = () => {
+  $("syncBtn").disabled = syncing || !(direct || viaClaude);
+  $("mailBtn").hidden = !(direct && viaClaude); $("mailBtn").disabled = syncing;   // elsewhere, Sync does both
+};
+async function startSync(how){
+  if(syncing) return;
+  syncing = true; syncReady();
+  try{ await how(); }
+  finally{ syncing = false; syncReady(); }
+}
+$("syncBtn").addEventListener("click", () => startSync(direct && !(directFailed && viaClaude) ? direct : viaClaude));
+$("mailBtn").addEventListener("click", () => startSync(viaClaude));
 async function wire(triggerId){
   const mcp = await claude.use("mcp");
-  if(mcp){
-    $("syncBtn").disabled = false; $("syncMsg").textContent = "";
-    $("syncBtn").addEventListener("click", async () => {
-      $("syncBtn").disabled = true; $("syncMsg").textContent = "Starting a sync…";
-      syncWatch = { at: meta && meta.at };
-      try{ await mcp.callTool("Claude Code Remote","fire_trigger",{trigger_id:triggerId}); if(syncWatch) $("syncMsg").textContent = "Sync started. It takes a few minutes; this page updates by itself."; }
-      catch(e){
-        // The sync often starts even when this call reports an error, so keep watching for it.
-        const why = e && (e.message || e.code) || String(e);
-        if(syncWatch) $("syncMsg").textContent = `The page couldn't confirm the sync started (${why}). It usually runs anyway: this note changes when it finishes. If nothing changes in 10 minutes, ask Claude to sync the job tracker.`;
-      }
-      setTimeout(() => { $("syncBtn").disabled = false; }, 60000);
-    });
-  } else {
-    $("syncBtn").title = "Not available in this view";
-  }
+  if(!mcp){ if(!direct) $("syncBtn").title = "Not available in this view"; return; }
+  viaClaude = async () => {
+    directFailed = false;
+    $("syncMsg").textContent = "Starting a sync through Claude…";
+    syncWatch = { at: meta && meta.at };
+    try{ await mcp.callTool("Claude Code Remote","fire_trigger",{trigger_id:triggerId}); if(syncWatch) $("syncMsg").textContent = "Sync started through Claude. It takes a few minutes; this page updates by itself."; }
+    catch(e){
+      // The sync often starts even when this call reports an error, so keep watching for it.
+      const why = e && (e.message || e.code) || String(e);
+      if(syncWatch) $("syncMsg").textContent = `The page couldn't confirm the sync started (${why}). It usually runs anyway: this note changes when it finishes. If nothing changes in 10 minutes, ask Claude to sync the job tracker.`;
+    }
+    await new Promise(r => setTimeout(r, 60000));
+  };
+  if(!direct) $("syncMsg").textContent = "";
+  syncReady();
+}
+// What the PC's sync (jobagent/page_sync.py) left for the page: jobs, packets, and which
+// marks and reviews it has dealt with. One made or changed meanwhile is kept for next time.
+async function applySync(out, sent){
+  const snaps = db.collection("snapshots");
+  await snaps.doc(out.snapshot.hash).set(out.snapshot);
+  const now = {}; for(const p of out.packets) now[p.id] = p;
+  const have = (await db.collection("packets").get()).docs;
+  const had = {}; for(const d of have) had[d.id] = d.data().hash;
+  for(const p of out.packets) if(had[p.id] !== p.hash) await db.collection("packets").doc(p.id).set(p);
+  for(const d of have) if(!now[d.id]) await db.collection("packets").doc(d.id).delete();
+  const clear = async (name, ids, live) => { for(const id of ids) if(sent[name][id] && live()[id] && live()[id].at === sent[name][id]) await db.collection(name).doc(id).delete(); };
+  await clear("approvals", out.approvals_done, () => approvals);
+  await clear("marks", out.marks_stale, () => marks);
+  const old = (await snaps.get()).docs.sort((a,b) => String(b.data().synced_at).localeCompare(String(a.data().synced_at))).slice(2);
+  for(const d of old) if(d.id !== out.snapshot.hash) await snaps.doc(d.id).delete();
+  const m = await db.doc("meta/sync").get();
+  await db.doc("meta/sync").set({...(m.exists ? m.data() : {}), at: new Date().toISOString(), pushed: out.pushed, jobs: out.snapshot.count});
 }
 
 // ---- Send applications: runs the applier on this PC, from the tracker's desktop app.
@@ -507,12 +542,53 @@ async function wire(triggerId){
       log.scrollTop = log.scrollHeight;
     };
 
+    const q = t => "'" + t.replace(/'/g, "''") + "'";
+    const ps = (cmd, add) => new Promise((done, fail) => {
+      const p = desktop.childProcess.spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", cmd]);
+      p.stdout.on("data", add); p.stderr.on("data", add); p.on("error", fail); p.on("exit", done);
+    });
+    direct = async () => {
+      const msg = t => { $("syncMsg").textContent = t; };
+      if(proc){ msg("Applications are being sent. The page syncs when that finishes."); return; }
+      if(!db){ msg("Still loading. Try again in a moment."); return; }
+      const t0 = Date.now(), inFile = root + "\\page-sync-in.json", outFile = root + "\\page-sync-out.json", code = root + "\\code", sync = code + "\\runner\\sync-tracker.ps1";
+      go.disabled = test.disabled = true;
+      let said = "";
+      try{
+        msg("Syncing with GitHub…");
+        const give = {marks: Object.values(marks).filter(m => m && m.id), approvals: Object.values(approvals).filter(a => a && a.id && a.decision)};
+        const at = rows => Object.fromEntries(rows.map(x => [x.id, x.at])), sent = {marks: at(give.marks), approvals: at(give.approvals)};
+        await desktop.fs.writeFile(inFile, JSON.stringify(give), "utf8");
+        await desktop.fs.rm(outFile, {force: true});
+        // the first time, this PC's copy of the code may be older than the sync script
+        const status = await ps(`if(-not (Test-Path ${q(sync)})){ git -C ${q(code)} fetch --quiet origin main; git -C ${q(code)} checkout --quiet -B main origin/main }; `
+          + `if(-not (Test-Path ${q(sync)})){ exit 3 }; & ${q(sync)} -In ${q(inFile)} -Out ${q(outFile)}; exit $LASTEXITCODE`, t => { said = (said + t).slice(-2000); });
+        if(status === 2){ msg("The applier is still running on this PC. Sync again when it has finished."); return; }
+        if(status === 3 && viaClaude) return await viaClaude();
+        if(status === 3) throw new Error("this PC doesn't have the sync script yet");
+        const out = await desktop.fs.readFile(outFile, "utf8").then(JSON.parse).catch(() => null);
+        if(!out || out.error || !out.snapshot) throw new Error(out && out.error || said.trim().split("\n").pop() || `exit code ${status}`);
+        msg("Updating this page…");
+        await applySync(out, sent);
+        const n = (k, w) => `${k} ${w}${k===1?"":"s"}`;
+        msg(`Synced in ${Math.max(1, Math.round((Date.now()-t0)/1000))} s: ${n(out.pushed,"mark")} and ${n(out.reviewed,"review")} saved.`
+          + (out.again.length ? ` Please review again, the form changed: ${out.again.join(", ")}.` : ""));
+      }catch(e){
+        directFailed = true;
+        msg(`Couldn't sync from this PC: ${e && e.message || e}.` + (viaClaude ? " Press Sync again to do it through Claude." : ""));
+      }finally{
+        go.disabled = test.disabled = !!proc;
+        Promise.resolve(desktop.fs.rm(inFile, {force: true})).catch(() => {});
+        Promise.resolve(desktop.fs.rm(outFile, {force: true})).catch(() => {});
+      }
+    };
+    $("syncMsg").textContent = ""; syncReady();
+
     async function run(submit){
       if(skipSign === null){ say("Still loading your sign-in setting. Try again in a moment."); return; }
       go.disabled = test.disabled = true; stop.hidden = false;
       log.hidden = false; clear.hidden = true; raw = ""; log.textContent = "";
       const add = t => { raw = (raw + t).split("\n").slice(-600).join("\n"); show(false); };
-      const q = t => "'" + t.replace(/'/g, "''") + "'";
       // Naming no experimental feature switches Workday off for this run only (config.py),
       // whatever profile/experimental.txt says.
       let cmd = (skipSign ? "$env:JOBAGENT_EXPERIMENTAL = 'none'; " : "") + "& " + q(script) + " -Max 15 -WaitMinutes 10";
