@@ -162,8 +162,10 @@ class Run:
             c.senior = filters.senior_reason(c.title, filters.experience_range(c.experience_hints))
 
     def open_candidates(self, market: str = "") -> list[Candidate]:
+        """Undecided candidates, best first: one market's, every side market's ("side"), or all."""
+        wanted = {m.lower() for m in config.SIDE_MARKETS} if market.lower() == SIDE else {market.lower()}
         return self.rank([c for c in self.pool.values() if c.id not in self.decided
-                          and (not market or c.market.lower() == market.lower())])
+                          and (not market or c.market.lower() in wanted)])
 
     def rank(self, candidates: list[Candidate]) -> list[Candidate]:
         """By the small model's score once this run has any (scorer.apply), else the usual order."""
@@ -172,6 +174,8 @@ class Run:
     def market_counts(self) -> Counter:
         return Counter(c.market for c in self.open_candidates())
 
+
+SIDE = "side"  # get_candidates' name for all the side markets in one list
 
 # Before the time limit, minutes in which the search tools only ask for the summary.
 WRAP_UP_MINUTES = 5
@@ -290,7 +294,9 @@ SKIP_SCHEMA = {
 
 def build_tools(run: Run):
     @tool("get_candidates", "List undecided candidates from the harvested pool for one market, best "
-          f"first. Markets: {', '.join(filters.MARKET_ORDER)}. "
+          f"first. Markets: {', '.join(filters.MARKET_ORDER)}"
+          + (f", or '{SIDE}' for {', '.join(config.SIDE_MARKETS)} in one list. "
+             if len(config.SIDE_MARKETS) > 1 else ". ") +
           "Optionally only those from one source (e.g. 'mycareersfuture').",
           {"type": "object", "properties": {
               "market": {"type": "string"},

@@ -144,6 +144,24 @@ def test_trouble_never_stops_the_run(pool, monkeypatch, capsys):
     assert "Pool scoring skipped: RuntimeError" in capsys.readouterr().out
 
 
+def test_side_countries_share_one_list_best_first(pool, monkeypatch):
+    run, client, tools = pool
+    monkeypatch.setattr(config, "SIDE_MARKETS", {"United Kingdom": 1, "Ireland": 1})
+    monkeypatch.setitem(config.MARKET_TIERS, "United Kingdom", 9)
+    monkeypatch.setitem(config.MARKET_TIERS, "Ireland", 9)
+    for c in run.pool.values():
+        c.market = {"3": "Ireland", "4": "United Kingdom", "2": "Ireland"}.get(c.title[-1], "India")
+    client.reply = by_number
+    scorer.daily(run.open_candidates())
+    listed = call(tools, "get_candidates", {"market": "side"})["candidates"]
+    assert [(c["market"], c["title"][-1]) for c in listed] == [
+        ("Ireland", "3"), ("United Kingdom", "4"), ("Ireland", "2")]
+    text = prompt.market_order_text()
+    assert "market `side`" in text and "United Kingdom 1, Ireland 1" in text
+    monkeypatch.setattr(config, "SIDE_MARKETS", {"Ireland": 1})
+    assert "`side`" not in prompt.market_order_text()
+
+
 def test_the_agent_is_told_how_the_list_is_ordered():
     a, b = (prompt.system_prompt(today="t", resume="r", criteria="c", scored=s) for s in (False, True))
     assert "ordered by freshness first" in a and "model_score" not in a

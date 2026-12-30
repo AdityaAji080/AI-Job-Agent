@@ -72,7 +72,8 @@ flowchart LR
   gives, markets with equal shares as equals, and each has a share of the run's slots
   (`Singapore=0.6,India=0.2,Canada=0.2` gives 4, 1 and 1 of 6). A market that hasn't filled
   its share after 15 of its candidates have been judged (or that runs out) gives its slots
-  to the others, the first market first; `SIDE_MARKETS` come last and are capped. The rest
+  to the others, the first market first; `SIDE_MARKETS` come last and are capped. With several, they are listed
+  together, best first, and compete for the slots left over. The rest
   wait in the pool.
 - **Many employers, few crowds.** A company is recorded at most once per run, and a company
   that had a job recorded in the last `COMPANY_COOLDOWN_DAYS` (default 14) days is held

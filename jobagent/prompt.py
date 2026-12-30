@@ -304,16 +304,25 @@ def market_order_text() -> str:
             head = f"**{_and(group)} together, as equals.**" if i else f"**{_and(group)} first, as equals.**"
             lines.append(f"{n}. {head} Alternate between them, about ten candidates from each in "
                          f"turn, until each has its share or you have judged {rel} of its candidates.")
-    if sum(len(g) for g in groups) > 1:
+    several = len(config.SIDE_MARKETS) > 1
+    if sum(len(g) for g in groups) > 1 and not several:
         n += 1
         first = groups[0][0] if groups else ""
         lines.append(f"{n}. **Spare slots.** Slots a market didn't fill go back to the markets in "
                      f"priority order, starting again with {first}'s pool.")
     n += 1
     lines.append(f"{n}. **Remote (unspecified) and Unknown**: pool only, no discovery.")
-    for m, cap in config.SIDE_MARKETS.items():
-        n += 1
-        lines.append(f"{n}. **{m}**: pool only, no discovery, at most {cap} recorded.")
+    if several:
+        caps = ", ".join(f"{m} {cap}" for m, cap in config.SIDE_MARKETS.items())
+        lines.append(f"{n + 1}. **Side countries**: pool only, no discovery. Call `get_candidates` with "
+                     "market `side` for all of them in one list, best first whatever the country. At "
+                     f"most this many recorded from each: {caps}.")
+        lines.append(f"{n + 2}. **Spare slots.** Slots a market above didn't fill go to the best "
+                     "candidates left, from the side countries as readily as from the markets above.")
+    else:
+        for m, cap in config.SIDE_MARKETS.items():
+            n += 1
+            lines.append(f"{n}. **{m}**: pool only, no discovery, at most {cap} recorded.")
     text = "\n".join(lines)
     text += ("\n\nEach market has a share of the run's slots ("
              + ", ".join(f"{m} {k}" for m, k in slots.items()) + "). A market that has used its "
