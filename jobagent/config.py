@@ -32,7 +32,8 @@ MUST_HAVE_CSV = DATA_DIR / "must_have_skips.csv"
 # --- Experimental features (see STABILITY.md) ---------------------------------
 # Off unless named, one per line, in profile/experimental.txt of your data repository,
 # or in the JOBAGENT_EXPERIMENTAL variable (comma-separated; it wins over the file).
-# Known names: workday (applying through Workday), pool-scoring (see jobagent.scorer).
+# Known names: workday (applying through Workday), pool-scoring and
+# score-order (see jobagent.scorer).
 
 
 def experimental_features() -> set[str]:

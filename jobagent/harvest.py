@@ -46,6 +46,9 @@ class Candidate:
     # Date this employer last had a job recorded (any time, tracker or archive), or "" for an
     # employer never recorded. New employers rank first so the tracker keeps widening.
     recorded_before: str = ""
+    # The small model's score, 0-10, and its reasons, once scorer.apply has put them there.
+    model_score: float | None = None
+    model_view: dict = field(default_factory=dict)
 
     @property
     def new_employer(self) -> bool:
@@ -69,6 +72,8 @@ class Candidate:
             out["phd_mention"] = self.phd_hint
         if self.fit_terms:
             out["matches_profile"] = self.fit_terms[:6]
+        if self.model_score is not None:
+            out["model_score"] = {"score": self.model_score, **self.model_view}
         if self.applicants is not None:
             out["applicants_so_far"] = self.applicants
         if self.note:
@@ -226,8 +231,31 @@ def crowd_reason(postings_on_board: int | None, applicants: int | None) -> str:
     return ""
 
 
-def rank(candidates: list[Candidate]) -> list[Candidate]:
-    """Market priority first, then freshness: fresh postings, then recent, then old.
+# Where a posting without a score (no text, or not reached in time) stands among scored
+# ones: a strong keyword match is worth a look before the many weak scores, others are not.
+UNSCORED_STRONG, UNSCORED = 1.5, 0.3
+CROWDED_FACTOR = 0.7
+
+
+def score_value(c: Candidate) -> float:
+    score = c.model_score
+    if score is None:
+        score = UNSCORED_STRONG if c.fit >= config.STRONG_FIT else UNSCORED
+    return round(score * (CROWDED_FACTOR if c.crowded else 1), 2)
+
+
+def _by_score(c: Candidate) -> tuple:
+    """Market, then old postings last, then the best score. Freshness, new employers and the
+    keyword score settle ties. Seniority is already in the score."""
+    tier = freshness(c)
+    return (filters.market_rank(c.market), tier == OLD, -score_value(c), tier,
+            not c.new_employer, -c.fit, _age(c))
+
+
+def rank(candidates: list[Candidate], scored: bool = False) -> list[Candidate]:
+    """With `scored`, best score first within each market (see _by_score). Otherwise:
+
+    Market priority first, then freshness: fresh postings, then recent, then old.
     Among fresh postings, strong matches to the profile (STRONG_FIT) come before the rest.
     Within each of those groups, crowded postings (large employers, many applicants) come
     after the rest, senior ones after the others, and within those, employers already
@@ -239,6 +267,8 @@ def rank(candidates: list[Candidate]) -> list[Candidate]:
     and the freshest, so strong keyword matches come early without burying generic roles
     (a plain "AI Engineer") that the keywords don't describe. Old ones go best fit first.
     """
+    if scored:
+        return sorted(candidates, key=_by_score)
     groups: dict[tuple, list[Candidate]] = {}
     for c in candidates:
         tier = freshness(c)

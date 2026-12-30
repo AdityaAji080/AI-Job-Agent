@@ -83,10 +83,7 @@ fit at a famous one, and say what makes the employer worth it in `why`.
 ### Steps for a market
 
 **A. Judge its pool.** Call `get_candidates` for the market and page through with `offset`
-until it is exhausted. Work from the top: the list is ordered by freshness first.
-Postings up to {fresh_days} days old (marked `fresh`) come first, strong keyword matches to
-the profile (`matches_profile`) before all the others among them. Then postings up to {old_days} days old,
-alternating between the best matches and the freshest. Undated postings come with them: open
+until it is exhausted. Work from the top: {pool_order} Undated postings come with them: open
 the page, and record one only if it shows a date within the age limit, passing that date
 as `posted`; otherwise skip it as "no posting date".
 
@@ -337,6 +334,21 @@ def market_order_text() -> str:
     return text
 
 
+BY_FRESHNESS = """the list is ordered by freshness first.
+Postings up to {fresh_days} days old (marked `fresh`) come first, strong keyword matches to
+the profile (`matches_profile`) before all the others among them. Then postings up to {old_days} days old,
+alternating between the best matches and the freshest."""
+
+BY_SCORE = """the list is ordered by `model_score`,
+a small model's reading of each full posting: `want` is how well the work suits, `match` how
+likely the background passes its screening, `missing` the must-haves it found missing, and
+`score` (0-10) puts them together. Most postings score under 1, and 3 or more is a good one.
+Use it to decide what to open, not as the decision: it can be wrong, so read the posting
+before you record it, and record a lower-scored job when the posting shows it fits.
+But don't fill the last slots with jobs scoring under 1 whose posting confirms the low score:
+an empty slot is better. Postings older than {old_days} days come last."""
+
+
 MUST_HAVES = """- **Check the must-haves before recording.** Read the requirements in the full posting
   (`get_posting`) and compare each with the background. Skip the job when it requires a
   skill, tool, spoken language or licence the background doesn't show, with the reason
@@ -351,7 +363,7 @@ MUST_HAVES = """- **Check the must-haves before recording.** Read the requiremen
 """
 
 
-def system_prompt(*, today: str, resume: str, criteria: str) -> str:
+def system_prompt(*, today: str, resume: str, criteria: str, scored: bool = False) -> str:
     targets = [m for g in config.market_groups() for m in g]
     sg = "Singapore" in config.MARKET_TIERS
     aims = [f"three `find_boards` calls for {targets[0]}"] if targets else []
@@ -361,6 +373,8 @@ def system_prompt(*, today: str, resume: str, criteria: str) -> str:
     criteria = "\n".join("#" + line if line.startswith("## ") else line for line in criteria.splitlines())
     return SYSTEM_PROMPT.format(
         today=today, resume=resume, criteria=criteria,
+        pool_order=(BY_SCORE if scored else BY_FRESHNESS).format(
+            fresh_days=config.FRESH_DAYS, old_days=config.OLD_DAYS),
         max_new=config.MAX_NEW_JOBS, max_company=config.MAX_PER_COMPANY,
         side_limits="".join(f", at most {n} in {m}" for m, n in config.SIDE_MARKETS.items()),
         fresh_days=config.FRESH_DAYS, old_days=config.OLD_DAYS, max_age=config.MAX_POSTING_AGE_DAYS,
