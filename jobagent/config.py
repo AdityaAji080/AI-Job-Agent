@@ -32,7 +32,8 @@ MUST_HAVE_CSV = DATA_DIR / "must_have_skips.csv"
 # --- Experimental features (see STABILITY.md) ---------------------------------
 # Off unless named, one per line, in profile/experimental.txt of your data repository,
 # or in the JOBAGENT_EXPERIMENTAL variable (comma-separated; it wins over the file).
-# Known names: workday (applying through Workday), pool-scoring (see jobagent.scorer).
+# Known names: workday (applying through Workday), pool-scoring and
+# score-order (see jobagent.scorer).
 
 
 def experimental_features() -> set[str]:
@@ -75,8 +76,8 @@ MAX_CROWDED_PER_RUN = int(os.environ.get("MAX_CROWDED_PER_RUN", "2"))
 # Set MAX_SENIOR_PER_RUN to MAX_NEW_JOBS or more to turn the cap off.
 MAX_SENIOR_PER_RUN = int(os.environ.get("MAX_SENIOR_PER_RUN", "2"))
 SENIOR_MIN_YEARS = int(os.environ.get("SENIOR_MIN_YEARS", "5"))
-# Must-haves: when on, add_jobs refuses a job whose posting requires a skill, tool, spoken
-# language or licence the background doesn't show. SKIP_MISSING_MUST_HAVES=0 records such
+# Must-haves: when on, add_jobs refuses a job whose posting requires a core skill (what the
+# job is mainly about), spoken language or licence the background doesn't show. SKIP_MISSING_MUST_HAVES=0 records such
 # jobs anyway, with the gap named in `why`.
 SKIP_MISSING_MUST_HAVES = os.environ.get("SKIP_MISSING_MUST_HAVES", "1").strip().lower() \
     not in ("0", "no", "false", "off")

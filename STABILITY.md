@@ -18,7 +18,7 @@ say which features you can rely on.
 | **Beta** | Runner `--submit` on Greenhouse and Ashby, from your own computer | `jobagent/apply/runner.py` | none (local only) |
 | **Beta** | Tracker page and its sync task | `tracker.py`, `tracker/` | none |
 | **Experimental** | Workday applying: account creation, the two-pass question read, verify links | `jobagent/apply/workday.py` | none |
-| **Experimental** | Scoring the whole pool with a small model, beside the current order (`pool-scoring`) | `scorer.py` | `run.yml`, `score-check.yml` |
+| **Experimental** | Scoring the whole pool with a small model, (`pool-scoring`), and listing the pool best score first (`score-order`) | `scorer.py` | `run.yml`, `score-check.yml` |
 | **Experimental** | The Windows runner install and the tracker desktop app's *Apply now* | `runner/` | none |
 
 - **Stable**: covered by the release test gate. Breaking changes are called out in the

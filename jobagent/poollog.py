@@ -40,7 +40,8 @@ def version() -> str:
     h = hashlib.sha1()
     for path in (config.CRITERIA_PATH, config.FIT_KEYWORDS_PATH):
         h.update(path.read_bytes() if path.exists() else b"")
-    h.update(repr([(n, getattr(config, n, None)) for n in _SETTINGS]).encode())
+    h.update(repr([(n, getattr(config, n, None)) for n in _SETTINGS]
+                  + [scorer.chooses()]).encode())
     code = os.environ.get("GITHUB_SHA", "")[:7] or "local"
     return f"{code}-{h.hexdigest()[:6]}"
 

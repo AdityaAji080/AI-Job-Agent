@@ -162,12 +162,20 @@ class Run:
             c.senior = filters.senior_reason(c.title, filters.experience_range(c.experience_hints))
 
     def open_candidates(self, market: str = "") -> list[Candidate]:
-        return rank([c for c in self.pool.values() if c.id not in self.decided
-                     and (not market or c.market.lower() == market.lower())])
+        """Undecided candidates, best first: one market's, every side market's ("side"), or all."""
+        wanted = {m.lower() for m in config.SIDE_MARKETS} if market.lower() == SIDE else {market.lower()}
+        return self.rank([c for c in self.pool.values() if c.id not in self.decided
+                          and (not market or c.market.lower() in wanted)])
+
+    def rank(self, candidates: list[Candidate]) -> list[Candidate]:
+        """By the small model's score once this run has any (scorer.apply), else the usual order."""
+        return rank(candidates, scored=any(c.model_score is not None for c in self.pool.values()))
 
     def market_counts(self) -> Counter:
         return Counter(c.market for c in self.open_candidates())
 
+
+SIDE = "side"  # get_candidates' name for all the side markets in one list
 
 # Before the time limit, minutes in which the search tools only ask for the summary.
 WRAP_UP_MINUTES = 5
@@ -251,9 +259,10 @@ ADD_JOBS_SCHEMA = {
                                                      "or that came from the pool"},
             "why": {"type": "string", "description": "One sentence on why this fits, naming any gap"},
             "missing_must_haves": {"type": "array", "items": {"type": "string"}, "description":
-                                   "Every skill, tool, spoken language or licence the posting states "
-                                   "as required that the background doesn't show, e.g. ['Go', "
-                                   "'Kubernetes']. Read the full posting first. [] if none."},
+                                   "What rules the job out: a core skill (what the job is mainly "
+                                   "about), spoken language or licence the background doesn't show, "
+                                   "e.g. ['Java'] for a Java developer job. Other gaps go in `why`. "
+                                   "Read the full posting first. [] if none."},
             "posting_text": {"type": "string", "description":
                              "Only for a job without candidate_id (or a pool candidate that had no "
                              "description): the posting as you read it, copied rather than "
@@ -286,7 +295,9 @@ SKIP_SCHEMA = {
 
 def build_tools(run: Run):
     @tool("get_candidates", "List undecided candidates from the harvested pool for one market, best "
-          f"first. Markets: {', '.join(filters.MARKET_ORDER)}. "
+          f"first. Markets: {', '.join(filters.MARKET_ORDER)}"
+          + (f", or '{SIDE}' for {', '.join(config.SIDE_MARKETS)} in one list. "
+             if len(config.SIDE_MARKETS) > 1 else ". ") +
           "Optionally only those from one source (e.g. 'mycareersfuture').",
           {"type": "object", "properties": {
               "market": {"type": "string"},
@@ -390,7 +401,8 @@ def build_tools(run: Run):
                 if not isinstance(missing, list):
                     refused.append({"role": job.get("role"), "reason":
                                     "pass `missing_must_haves`: read the posting's requirements and list "
-                                    "each required one the background doesn't show, or [] if none"})
+                                    "each core skill, language or licence the background doesn't "
+                                    "show, or [] if none"})
                     continue
                 missing = [str(m).strip() for m in missing if str(m).strip()]
                 if missing:
@@ -561,7 +573,10 @@ def build_tools(run: Run):
         run.registered.append(f"{entry.company} ({entry.ats})")
         # Only what made it into the pool: absorb() leaves out companies on hold-back, roles
         # already tracked and duplicates, and add_jobs would refuse those anyway.
-        found = rank([c for c in result.candidates if c.id in run.pool and c.id not in run.decided])
+        found = [c for c in result.candidates if c.id in run.pool and c.id not in run.decided]
+        # In a thread: the session's other work goes on while the board's postings are scored.
+        await asyncio.to_thread(scorer.daily, found, min(1.0, run.session_ends - run.minutes()))
+        found = run.rank(found)
         left_out = len(result.candidates) - len(found)
         notes = []
         if left_out:
@@ -818,14 +833,15 @@ async def main() -> int:
         return 0
 
     registry.save()  # keep board health even if the model step fails
+    scorer.daily(run.open_candidates())
     run.opening = [c.id for c in run.open_candidates()]
-    scorer.daily("submit", run.open_candidates())
     poollog.save_title_drops(run.board_results)
     poollog.save_pool(run)
     log_run(run, [], "", unfinished="judging")
     system_prompt = build_system_prompt(
         today=date.today().isoformat(), resume=background_text(),
-        criteria=config.CRITERIA_PATH.read_text(encoding="utf-8"))
+        criteria=config.CRITERIA_PATH.read_text(encoding="utf-8"),
+        scored=any(c.model_score is not None for c in run.pool.values()))
 
     server = create_sdk_mcp_server(name="jobs", version="2.0.0", tools=build_tools(run))
     tool_names = [f"mcp__jobs__{n}" for n in ("get_candidates", "get_posting", "add_jobs",
@@ -869,7 +885,6 @@ async def main() -> int:
     finally:
         registry.save()
         log_run(run, results, final_text)
-        scorer.daily("collect")
         poollog.save_pool(run)
     return 0
 

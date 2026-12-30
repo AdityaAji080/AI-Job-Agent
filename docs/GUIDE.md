@@ -72,7 +72,8 @@ flowchart LR
   gives, markets with equal shares as equals, and each has a share of the run's slots
   (`Singapore=0.6,India=0.2,Canada=0.2` gives 4, 1 and 1 of 6). A market that hasn't filled
   its share after 15 of its candidates have been judged (or that runs out) gives its slots
-  to the others, the first market first; `SIDE_MARKETS` come last and are capped. The rest
+  to the others, the first market first; `SIDE_MARKETS` come last and are capped. With several, they are listed
+  together, best first, and compete for the slots left over. The rest
   wait in the pool.
 - **Many employers, few crowds.** A company is recorded at most once per run, and a company
   that had a job recorded in the last `COMPANY_COOLDOWN_DAYS` (default 14) days is held
@@ -136,7 +137,7 @@ Personal files live in a **separate private repository**, so this one can be pub
      100), `MAX_CROWDED_PER_RUN` (default 2), `MAX_SENIOR_PER_RUN` (default 2: roles with a
      Senior/Staff/Lead/Principal title, or asking for `SENIOR_MIN_YEARS` (default 5) years
      or more, recorded per run), `SKIP_MISSING_MUST_HAVES` (default 1: a job that requires a
-     skill, tool, spoken language or licence your background doesn't show is skipped; 0 records
+     core skill, spoken language or licence your background doesn't show is skipped; 0 records
      it with the gap named), `STRONG_FIT` (default 9: the `fit_keywords.txt` score from which
      a fresh posting is listed before weaker matches), `COVER_LETTERS` (default `when_required`;
      or `when_asked`, `unless_declined`), `MARKET_RELEASE_AFTER` (default 15: candidates
@@ -514,7 +515,7 @@ judge with another model.
 | `boards.csv` | The registry. Set `enabled` to `no` to stop reading a board. A board that fails three runs in a row disables itself and is tried again every `BOARD_RETRY_DAYS`; a run where most boards on one job system fail together counts against none of them. A board that has fed `BOARD_RETIRE_AFTER` candidates without a job recorded is disabled for good. |
 | `runs.csv` | One line per run: boards read, pool size, recorded, skipped, cost, minutes, and `version`, which names the code, criteria and settings used. `outcome` says "cut off during ..." when the run was killed. |
 | `pool/` | Each run's candidates (`<date>.csv.gz`): score, list position, whether the agent looked, and what it decided. `title-drops.csv.gz` lists the technical titles the title filter ruled out in the latest run. |
-| `pool/scores.csv` | With `pool-scoring` on (experimental): each posting's score from the small model, whether the work suits and whether the background would pass, and why. Nothing is chosen by it yet. |
+| `pool/scores.csv` | With `pool-scoring` on (experimental): each posting's score from the small model, whether the work suits and whether the background would pass, and why. With `score-order` on as well, each market's pool is listed to the agent best score first. |
 | `must_have_skips.csv` | Every job skipped for a missing must-have, with the posting's own words and whether they were found in the posting. Read a few to check the rule isn't too strict. |
 | `postings/` | The text of each recorded posting, saved when it was recorded. |
 | `applications/` | Tailored CVs and cover letters, one folder per posting. |

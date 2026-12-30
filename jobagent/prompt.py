@@ -83,10 +83,7 @@ fit at a famous one, and say what makes the employer worth it in `why`.
 ### Steps for a market
 
 **A. Judge its pool.** Call `get_candidates` for the market and page through with `offset`
-until it is exhausted. Work from the top: the list is ordered by freshness first.
-Postings up to {fresh_days} days old (marked `fresh`) come first, strong keyword matches to
-the profile (`matches_profile`) before all the others among them. Then postings up to {old_days} days old,
-alternating between the best matches and the freshest. Undated postings come with them: open
+until it is exhausted. Work from the top: {pool_order} Undated postings come with them: open
 the page, and record one only if it shows a date within the age limit, passing that date
 as `posted`; otherwise skip it as "no posting date".
 
@@ -307,16 +304,25 @@ def market_order_text() -> str:
             head = f"**{_and(group)} together, as equals.**" if i else f"**{_and(group)} first, as equals.**"
             lines.append(f"{n}. {head} Alternate between them, about ten candidates from each in "
                          f"turn, until each has its share or you have judged {rel} of its candidates.")
-    if sum(len(g) for g in groups) > 1:
+    several = len(config.SIDE_MARKETS) > 1
+    if sum(len(g) for g in groups) > 1 and not several:
         n += 1
         first = groups[0][0] if groups else ""
         lines.append(f"{n}. **Spare slots.** Slots a market didn't fill go back to the markets in "
                      f"priority order, starting again with {first}'s pool.")
     n += 1
     lines.append(f"{n}. **Remote (unspecified) and Unknown**: pool only, no discovery.")
-    for m, cap in config.SIDE_MARKETS.items():
-        n += 1
-        lines.append(f"{n}. **{m}**: pool only, no discovery, at most {cap} recorded.")
+    if several:
+        caps = ", ".join(f"{m} {cap}" for m, cap in config.SIDE_MARKETS.items())
+        lines.append(f"{n + 1}. **Side countries**: pool only, no discovery. Call `get_candidates` with "
+                     "market `side` for all of them in one list, best first whatever the country. At "
+                     f"most this many recorded from each: {caps}.")
+        lines.append(f"{n + 2}. **Spare slots.** Slots a market above didn't fill go to the best "
+                     "candidates left, from the side countries as readily as from the markets above.")
+    else:
+        for m, cap in config.SIDE_MARKETS.items():
+            n += 1
+            lines.append(f"{n}. **{m}**: pool only, no discovery, at most {cap} recorded.")
     text = "\n".join(lines)
     text += ("\n\nEach market has a share of the run's slots ("
              + ", ".join(f"{m} {k}" for m, k in slots.items()) + "). A market that has used its "
@@ -337,21 +343,41 @@ def market_order_text() -> str:
     return text
 
 
+BY_FRESHNESS = """the list is ordered by freshness first.
+Postings up to {fresh_days} days old (marked `fresh`) come first, strong keyword matches to
+the profile (`matches_profile`) before all the others among them. Then postings up to {old_days} days old,
+alternating between the best matches and the freshest."""
+
+BY_SCORE = """the list is ordered by `model_score`,
+a small model's reading of each full posting: `want` is how well the work suits, `match` how
+likely the background passes its screening, `missing` the must-haves it found missing, and
+`score` (0-10) puts them together. Most postings score under 1, and 3 or more is a good one.
+Use it to decide what to open, not as the decision: it can be wrong, so read the posting
+before you record it, and record a lower-scored job when the posting shows it fits.
+But don't fill the last slots with jobs scoring under 1 whose posting confirms the low score:
+an empty slot is better. Postings older than {old_days} days come last."""
+
+
 MUST_HAVES = """- **Check the must-haves before recording.** Read the requirements in the full posting
-  (`get_posting`) and compare each with the background. Skip the job when it requires a
-  skill, tool, spoken language or licence the background doesn't show, with the reason
-  "missing must-have: <what>", each one in `missing_must_haves` and the posting's own words
-  that require it in `requirement_quote`. `add_jobs` asks for `missing_must_haves` and refuses a job
-  that has any; never leave one out to get a job recorded. These are not missing must-haves:
-  - anything the posting calls preferred, a plus, nice to have, or asks only familiarity with;
-  - an "X, Y or Z" list, or "such as" examples, when the background shows one of them or a
-    close equivalent;
-  - years of experience, seniority, a publication record, or knowledge of the employer's industry;
-  - a requirement you can't confirm because the posting's text isn't available. Say so in `why`.
+  (`get_posting`) and compare each with the background. Skip the job only when the background
+  lacks one that rules it out:
+  - a **core skill**: what the job is mainly about, so that most of its work can't be done
+    without it (Java in a Java developer job, accounting in a ledger job, running Kubernetes
+    in a platform job). Go by the title and the duties, not by the word "required";
+  - a required spoken language or licence.
+  The reason is "missing must-have: <what>", with each one in `missing_must_haves` and the
+  posting's own words that require it in `requirement_quote`. `add_jobs` asks for
+  `missing_must_haves` and refuses a job that has any; never leave one out to get a job recorded.
+  Any other required skill the background doesn't show is a gap, not a must-have: a tool, library,
+  cloud service or method used along the way (Docker, Azure, YOLO, LangChain in an AI job).
+  Record the job and name the gap in `why`. With several gaps, prefer a job with fewer.
+  Neither is a gap: anything preferred or asking only familiarity; an "X, Y or Z" list when the
+  background shows one or a close equivalent; and years of experience, seniority, publications
+  or industry knowledge. If the posting's text isn't available, say so in `why`.
 """
 
 
-def system_prompt(*, today: str, resume: str, criteria: str) -> str:
+def system_prompt(*, today: str, resume: str, criteria: str, scored: bool = False) -> str:
     targets = [m for g in config.market_groups() for m in g]
     sg = "Singapore" in config.MARKET_TIERS
     aims = [f"three `find_boards` calls for {targets[0]}"] if targets else []
@@ -361,6 +387,8 @@ def system_prompt(*, today: str, resume: str, criteria: str) -> str:
     criteria = "\n".join("#" + line if line.startswith("## ") else line for line in criteria.splitlines())
     return SYSTEM_PROMPT.format(
         today=today, resume=resume, criteria=criteria,
+        pool_order=(BY_SCORE if scored else BY_FRESHNESS).format(
+            fresh_days=config.FRESH_DAYS, old_days=config.OLD_DAYS),
         max_new=config.MAX_NEW_JOBS, max_company=config.MAX_PER_COMPANY,
         side_limits="".join(f", at most {n} in {m}" for m, n in config.SIDE_MARKETS.items()),
         fresh_days=config.FRESH_DAYS, old_days=config.OLD_DAYS, max_age=config.MAX_POSTING_AGE_DAYS,
