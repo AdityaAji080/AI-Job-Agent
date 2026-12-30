@@ -210,13 +210,17 @@ ADD_JOBS_SCHEMA = {
             "url": {"type": "string", "description": "Direct link to the posting; only URLs you opened "
                                                      "or that came from the pool"},
             "why": {"type": "string", "description": "One sentence on why this fits, naming any gap"},
+            "missing_must_haves": {"type": "array", "items": {"type": "string"}, "description":
+                                   "Every skill, tool, spoken language or licence the posting states "
+                                   "as required that the background doesn't show, e.g. ['Go', "
+                                   "'Kubernetes']. Read the full posting first. [] if none."},
             "posting_text": {"type": "string", "description":
                              "Only for a job without candidate_id (or a pool candidate that had no "
                              "description): the posting as you read it, copied rather than "
                              "summarised: responsibilities, requirements, and anything it says "
                              "about a cover letter. The CV for this job is tailored from it."},
         },
-        "required": ["why"],
+        "required": ["why"] + (["missing_must_haves"] if config.SKIP_MISSING_MUST_HAVES else []),
     }}},
     "required": ["jobs"],
 }
@@ -300,6 +304,7 @@ def build_tools(run: Run):
         for job in args.get("jobs") or []:
             cid = job.pop("candidate_id", "") or ""
             given_text = (job.pop("posting_text", "") or "").strip()
+            missing = job.pop("missing_must_haves", None)
             c = run.pool.get(cid)
             if c:
                 defaults = {"company": c.company, "role": c.title, "location": c.location,
@@ -330,6 +335,18 @@ def build_tools(run: Run):
                                 f"in the last {config.MAX_POSTING_AGE_DAYS} days are recorded. Skip it "
                                 "as stale"})
                 continue
+            if config.SKIP_MISSING_MUST_HAVES:
+                if not isinstance(missing, list):
+                    refused.append({"role": job.get("role"), "reason":
+                                    "pass `missing_must_haves`: read the posting's requirements and list "
+                                    "each required one the background doesn't show, or [] if none"})
+                    continue
+                missing = [str(m).strip() for m in missing if str(m).strip()]
+                if missing:
+                    refused.append({"role": job.get("role"), "reason":
+                                    f"missing must-haves: {', '.join(missing)}. Skip it with the reason "
+                                    f"'missing must-have: {', '.join(missing)}'"})
+                    continue
             if mcf.is_listing(job["url"]):
                 refused.append({"role": job.get("role"), "reason": mcf.NOT_A_ROUTE})
                 continue

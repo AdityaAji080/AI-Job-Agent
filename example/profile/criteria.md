@@ -17,6 +17,7 @@ In priority order (the run's slots are split by `MARKET_SHARES`):
 ## Skip only for these
 
 - A PhD as a hard requirement
+- A stated must-have (skill, tool, spoken language or licence) the background doesn't show
 - Internships
 - Analytics, BI, sales, or operations work
 - Staffing agencies hiring for an unnamed client

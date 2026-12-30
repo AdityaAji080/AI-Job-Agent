@@ -15,6 +15,8 @@ TODAY = _date.today().isoformat()
 
 def call(tools, name, args):
     t = next(t for t in tools if t.name == name)
+    if name == "add_jobs":  # most tests are about other rules: no gaps unless they say so
+        args = {"jobs": [{"missing_must_haves": [], **j} for j in args["jobs"]]}
     out = asyncio.run(t.handler(args))
     text = out["content"][0]["text"]
     try:
@@ -348,3 +350,32 @@ def test_add_jobs_refuses_undated_and_old_postings(tmp_path, monkeypatch):
     res = call(tools, "add_jobs", {"jobs": [{"candidate_id": cid, "posted": TODAY, "why": "x"}]})
     assert res["added"] == 0 and "posted 40 days ago" in res["rejected"][0]["reason"]
     assert cid not in run.decided
+
+
+def test_missing_must_haves_are_refused(tmp_path, monkeypatch):
+    run, tools = setup_run(tmp_path, monkeypatch, n=3)
+    monkeypatch.setattr(config, "SKIP_MISSING_MUST_HAVES", True)
+    a, b, c = list(run.pool)
+    res = call(tools, "add_jobs", {"jobs": [
+        {"candidate_id": a, "why": "x", "missing_must_haves": ["Go", "Kubernetes"]},
+        {"candidate_id": b, "why": "x", "missing_must_haves": None},   # not checked
+        {"candidate_id": c, "why": "x", "missing_must_haves": []}]})
+    assert res["added"] == 1
+    reasons = [r["reason"] for r in res["rejected"]]
+    assert reasons[0].startswith("missing must-haves: Go, Kubernetes")
+    assert reasons[1].startswith("pass `missing_must_haves`")
+    assert "missing_must_haves" not in store.read_jobs()[0]
+    assert {a, b} <= {x.id for x in run.open_candidates()}   # refused, so still to be skipped
+
+
+def test_must_haves_can_be_switched_off(tmp_path, monkeypatch):
+    run, tools = setup_run(tmp_path, monkeypatch, n=1)
+    monkeypatch.setattr(config, "SKIP_MISSING_MUST_HAVES", False)
+    res = call(tools, "add_jobs", {"jobs": [{"candidate_id": next(iter(run.pool)), "why": "x",
+                                             "missing_must_haves": ["Go"]}]})
+    assert res["added"] == 1
+    from jobagent import prompt
+    text = prompt.system_prompt(today=TODAY, resume="r", criteria="c")
+    assert "missing must-have" not in text
+    monkeypatch.setattr(config, "SKIP_MISSING_MUST_HAVES", True)
+    assert "missing must-have" in prompt.system_prompt(today=TODAY, resume="r", criteria="c")

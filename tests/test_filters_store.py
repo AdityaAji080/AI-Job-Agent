@@ -268,3 +268,19 @@ def test_senior_reason(monkeypatch):
     assert filters.senior_reason("ML Engineer", "3+ yrs") == ""
     assert filters.senior_reason("Leadership Programme Engineer") == ""
     assert filters.senior_reason("Software Engineer") == ""
+
+
+def test_strong_fresh_match_ranks_before_weaker_ones_even_if_senior_or_crowded():
+    b = Board("lever", "x", "X")
+    def cand(i, days, fit, **flags):
+        posted = date.fromordinal(date.today().toordinal() - days).isoformat()
+        c = to_candidate(Posting("lever", "x", "X", i, "Engineer", f"https://a/{i}",
+                                 location="Bengaluru", posted=posted), b)
+        c.fit = fit
+        for k, v in flags.items():
+            setattr(c, k, v)
+        return c
+    pool = [cand("weak", 0, 0), cand("strong-senior", 3, 9, senior="title"), cand("strong", 5, 6),
+            cand("strong-crowded", 1, 12, crowded="large"), cand("recent-strong", 10, 15)]
+    assert [c.id.rsplit(":", 1)[-1] for c in rank(pool)] == [
+        "strong", "strong-senior", "strong-crowded", "weak", "recent-strong"]
